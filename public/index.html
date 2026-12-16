@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>EARTH // Venom Vanguard 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Orbitron:wght@500;700;800;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three/build/three.module.js",
+      "three/addons/": "/vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body class="phase-auth">
+  <!-- Ambient Global Corner Frame & Scanline Overlay -->
+  <div class="ambient-frame" aria-hidden="true">
+    <div class="scanlines"></div>
+    <div class="vignette"></div>
+    <div class="corner-ornament tl"></div>
+    <div class="corner-ornament tr"></div>
+    <div class="corner-ornament bl"></div>
+    <div class="corner-ornament br"></div>
+  </div>
+
+  <!-- Shared 3D Earth Globe Canvas / MapLibre Layer (powers Auth backdrop & Orbital Hub) -->
+  <section id="earth-backdrop" class="earth-backdrop">
+    <canvas id="fallback-earth-canvas"></canvas>
+    <div id="maplibre-earth"></div>
+    <div class="earth-atmosphere-ring" aria-hidden="true"></div>
+    <div class="earth-grid-overlay" aria-hidden="true"></div>
+  </section>
+
+  <!-- ==================== PHASE 1: LOGIN & REGISTER ==================== -->
+  <main id="auth-screen" class="screen active">
+    <!-- Top-Left Corner Telemetry -->
+    <div class="corner-widget corner-tl cyber-panel">
+      <div class="panel-accent"></div>
+      <div class="telemetry-row">
+        <span class="pulse-dot emerald"></span>
+        <span class="mono-label">ORBITAL GRID // ONLINE</span>
+      </div>
+      <div class="telemetry-title">EARTH DEFENSE NETWORK</div>
+      <div class="telemetry-sub">ORIGIN LOCK: 10.00° N · 76.30° E [MALABAR]</div>
+    </div>
+
+    <!-- Top-Right Corner Controls & Server Status -->
+    <div class="corner-widget corner-tr cyber-panel">
+      <div class="panel-accent cyan"></div>
+      <div class="row-gap">
+        <span id="server-status-pill" class="status-pill"><span class="pulse-dot cyan"></span>AUTH NODE READY</span>
+        <button id="auth-mute-btn" class="icon-btn" title="Toggle Audio">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+            <path class="audio-wave" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+        </button>
+      </div>
+      <div class="telemetry-sub">VER 3.5 · WEBGL BLOOM + TOXIN ENGINE</div>
+    </div>
+
+    <!-- Center Cyber-Glass Auth Console -->
+    <div class="auth-center">
+      <div class="auth-card cyber-panel-hero">
+        <div class="cyber-corner c-tl"></div>
+        <div class="cyber-corner c-tr"></div>
+        <div class="cyber-corner c-bl"></div>
+        <div class="cyber-corner c-br"></div>
+
+        <div class="brand-header">
+          <div class="brand-badge">PLANETARY BIO-TACTICAL 3D</div>
+          <h1>EARTH <span class="glow-emerald">VENOM</span> VANGUARD</h1>
+          <p class="brand-tagline">Bio-Toxin Arsenal · Orbital Globe Drop · Tactical Companion</p>
+        </div>
+
+        <div class="auth-tabs" role="tablist">
+          <button id="tab-login" class="auth-tab active" data-tab="login">OPERATOR SIGN IN</button>
+          <button id="tab-register" class="auth-tab" data-tab="register">NEW RECRUIT</button>
+        </div>
+
+        <div id="auth-error" class="auth-alert hidden" role="alert"></div>
+
+        <!-- Login Form -->
+        <form id="login-form" class="auth-form active" autocomplete="on">
+          <div class="field-group">
+            <label for="login-username">CALLSIGN OR EMAIL</label>
+            <div class="input-shell">
+              <span class="input-icon">◈</span>
+              <input id="login-username" type="text" placeholder="e.g. ace" required />
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="login-password">ACCESS PASSCODE</label>
+            <div class="input-shell">
+              <span class="input-icon">⬢</span>
+              <input id="login-password" type="password" placeholder="Enter passcode" required />
+              <button type="button" class="toggle-pw" data-target="login-password" title="Show/Hide">👁</button>
+            </div>
+          </div>
+
+          <div class="demo-hint-box">
+            <span>Starter Ace Account:</span>
+            <code>ace</code> / <code>earth2026</code>
+            <button type="button" id="fill-demo-btn" class="mini-pill-btn">Auto-Fill</button>
+          </div>
+
+          <button type="submit" class="btn-primary-glow">
+            <span>AUTHENTICATE &amp; ENTER ORBIT</span>
+            <span class="btn-arrow">➤</span>
+          </button>
+
+          <button type="button" id="guest-deploy-btn" class="btn-secondary-glass">
+            <span>⚡ QUICK DEPLOY AS GUEST OPERATOR</span>
+          </button>
+        </form>
+
+        <!-- Register Form -->
+        <form id="register-form" class="auth-form" autocomplete="on">
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="reg-username">CALLSIGN (LOGIN ID)</label>
+              <div class="input-shell">
+                <input id="reg-username" type="text" placeholder="e.g. viper_ace" minlength="3" maxlength="20" required />
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="reg-display">DISPLAY NAME</label>
+              <div class="input-shell">
+                <input id="reg-display" type="text" placeholder="Commander Name" maxlength="28" />
+              </div>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="reg-email">COMMS EMAIL (OPTIONAL)</label>
+            <div class="input-shell">
+              <input id="reg-email" type="email" placeholder="operator@earthdefense.org" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="reg-password">PASSCODE (MIN 4 CHARS)</label>
+            <div class="input-shell">
+              <input id="reg-password" type="password" placeholder="Create secret passcode" minlength="4" required />
+              <button type="button" class="toggle-pw" data-target="reg-password" title="Show/Hide">👁</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label>BIO-SPECIALIZATION</label>
+            <div class="faction-grid">
+              <label class="faction-card active">
+                <input type="radio" name="faction" value="venom" checked />
+                <span class="fac-title emerald">☠ VENOM</span>
+                <span class="fac-sub">+20% Toxin DoT</span>
+              </label>
+              <label class="faction-card">
+                <input type="radio" name="faction" value="plague" />
+                <span class="fac-title violet">☣ PLAGUE</span>
+                <span class="fac-sub">+20% Cloud Radius</span>
+              </label>
+              <label class="faction-card">
+                <input type="radio" name="faction" value="solar" />
+                <span class="fac-title gold">✦ IGNITER</span>
+                <span class="fac-sub">+20% Combo Blast</span>
+              </label>
+            </div>
+          </div>
+
+          <button type="submit" class="btn-primary-glow">
+            <span>ENLIST &amp; LAUNCH TO EARTH</span>
+            <span class="btn-arrow">➤</span>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Bottom-Left Corner: Commander Lyra Welcome Cut-in -->
+    <div class="corner-widget corner-bl auth-lyra-card cyber-panel">
+      <div class="lyra-auth-portrait-wrap">
+        <img src="/assets/characters/lyra-brief.png" alt="Commander Lyra" class="lyra-auth-img" />
+      </div>
+      <div class="lyra-auth-bubble">
+        <div class="lyra-tag"><span class="pulse-dot cyan"></span>COMMANDER LYRA // LIVE LINK</div>
+        <p>“Hey Ace! Sign in to unlock your bio-toxin arsenal—I’ll be cheering you on in every sector!”</p>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Corner: Live Global Leaderboard Preview -->
+    <div class="corner-widget corner-br cyber-panel leaderboard-mini">
+      <div class="panel-accent gold"></div>
+      <div class="telemetry-row">
+        <span class="mono-label gold">TOP EARTH VANGUARDS</span>
+      </div>
+      <div id="auth-leaderboard-list" class="lb-list">
+        <div class="lb-empty">Syncing orbital records...</div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== PHASE 2: ORBITAL EARTH GLOBE HUB ==================== -->
+  <section id="globe-screen" class="screen">
+    <!-- Top-Left: Operator Profile Card -->
+    <div class="corner-widget corner-tl cyber-panel operator-badge">
+      <div class="panel-accent"></div>
+      <div class="op-header">
+        <div class="hex-avatar"><span>★</span></div>
+        <div>
+          <div id="hub-operator-name" class="op-name">Commander Ace</div>
+          <div class="op-meta">
+            <span id="hub-operator-rank" class="rank-pill">LVL 1 · VENOM</span>
+            <span id="hub-operator-credits" class="credits-pill">◈ 350</span>
+          </div>
+        </div>
+      </div>
+      <div class="op-stats-row">
+        <div><span class="stat-k">BEST</span><strong id="hub-best-score">0</strong></div>
+        <div><span class="stat-k">WAVE</span><strong id="hub-best-wave">1</strong></div>
+        <div><span class="stat-k">POISON KILLS</span><strong id="hub-poison-kills">0</strong></div>
+      </div>
+    </div>
+
+    <!-- Top-Center: Orbital Globe Title & Spin Toggle (from earth_zoom (2).html!) -->
+    <div class="hub-top-center cyber-panel">
+      <div class="telemetry-row">
+        <span class="pulse-dot emerald"></span>
+        <span>ORBITAL THREAT GLOBE // SELECT DEPLOYMENT ZONE</span>
+      </div>
+      <div class="hub-globe-actions">
+        <button id="globe-spin-btn" class="hud-chip-btn">⏸ Pause Spin</button>
+        <button id="globe-reset-btn" class="hud-chip-btn">⊕ Malabar [76.3°E, 10°N]</button>
+        <button id="hub-armory-btn" class="hud-chip-btn emerald">☣ Bio-Armory</button>
+      </div>
+    </div>
+
+    <!-- Top-Right: Audio & Logout -->
+    <div class="corner-widget corner-tr cyber-panel">
+      <div class="panel-accent cyan"></div>
+      <div class="row-gap">
+        <button id="hub-mute-btn" class="icon-btn" title="Toggle Audio">🔊</button>
+        <button id="hub-logout-btn" class="hud-chip-btn danger">⏏ Sign Out</button>
+      </div>
+      <div class="telemetry-sub">DRAG EARTH TO ROTATE · SCROLL TO ZOOM</div>
+    </div>
+
+    <!-- Left/Bottom-Left: Sector Selector Dock -->
+    <div class="hub-sector-panel cyber-panel">
+      <div class="panel-accent"></div>
+      <div class="section-heading">PLANETARY HOTSPOTS</div>
+      <div id="sector-list" class="sector-cards"></div>
+    </div>
+
+    <!-- Right/Bottom-Right: Selected Sector Briefing + Big Deploy CTA -->
+    <div class="hub-deploy-panel cyber-panel">
+      <div class="panel-accent gold"></div>
+      <div class="sector-preview-head">
+        <span id="selected-sector-code" class="mono-label emerald">SECTOR 01</span>
+        <span id="selected-sector-coords" class="mono-label">10.00°N · 76.30°E</span>
+      </div>
+      <h2 id="selected-sector-name">Malabar Bio-Nexus</h2>
+      <p id="selected-sector-desc" class="sector-desc">Lush emerald bio-spire sanctuary overrun by spore swarms. Ideal for Venom &amp; Blight Flask combos.</p>
+      <div class="sector-bonuses">
+        <span id="selected-sector-hazard" class="hazard-badge">TOXIN AMPLIFIED +15%</span>
+        <span id="selected-sector-diff" class="hazard-badge cyan">THREAT: STANDARD</span>
+      </div>
+      <button id="deploy-arena-btn" class="btn-deploy-mega">
+        <span class="deploy-glow"></span>
+        <span>ORBITAL DROP → LAUNCH 3D COMBAT</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ==================== PHASE 3: 3D COMBAT ARENA ==================== -->
+  <section id="arena-screen" class="screen">
+    <canvas id="game-canvas"></canvas>
+    <div id="floating-dmg-layer" class="floating-dmg-layer"></div>
+    <div id="screen-vignette-fx" class="screen-vignette-fx"></div>
+
+    <!-- Custom Dynamic Reticle -->
+    <div id="crosshair" class="crosshair">
+      <div class="ch-ring"></div>
+      <div class="ch-dot"></div>
+      <div class="ch-hit" id="ch-hit"></div>
+    </div>
+
+    <!-- TOP-LEFT CORNER: Operator Vitals & Bio-Shield -->
+    <div class="hud-corner hud-tl cyber-panel">
+      <div class="panel-accent"></div>
+      <div class="hud-vital-head">
+        <div class="hex-avatar sm"><span id="hud-avatar-icon">✦</span></div>
+        <div class="hud-op-info">
+          <div class="hud-op-row">
+            <strong id="hud-player-name">Ace</strong>
+            <span id="hud-level-badge" class="rank-pill">LVL 1</span>
+          </div>
+          <div class="xp-track"><div id="hud-xp-fill" class="xp-fill" style="width:20%"></div></div>
+        </div>
+      </div>
+
+      <div class="bar-block">
+        <div class="bar-label"><span>BIO-ARMOR HP</span><span id="hud-hp-text">100 / 100</span></div>
+        <div class="bar-track hp"><div id="hud-hp-fill" class="bar-fill hp" style="width:100%"></div></div>
+      </div>
+      <div class="bar-block">
+        <div class="bar-label"><span>AEGIS SHIELD</span><span id="hud-shield-text">60 / 60</span></div>
+        <div class="bar-track shield"><div id="hud-shield-fill" class="bar-fill shield" style="width:100%"></div></div>
+      </div>
+    </div>
+
+    <!-- TOP-CENTER: Wave, Combo Streak & Boss Bar -->
+    <div class="hud-top-center">
+      <div class="wave-banner cyber-panel">
+        <div class="wave-meta">
+          <span id="hud-sector-label" class="mono-label emerald">SECTOR 01 · MALABAR</span>
+          <span class="sep">|</span>
+          <span id="hud-wave-label" class="wave-num">WAVE 1</span>
+          <span class="sep">|</span>
+          <span id="hud-enemies-left" class="enemies-left">HOSTILES: 8</span>
+        </div>
+        <div id="combo-pill" class="combo-pill hidden">
+          <span id="combo-count">x5</span>
+          <span id="combo-tag">TOXIC STREAK</span>
+        </div>
+      </div>
+
+      <div id="boss-bar-wrap" class="boss-bar-wrap cyber-panel hidden">
+        <div class="boss-head">
+          <span class="boss-skull">☠ APEX BIO-LEVIATHAN</span>
+          <span id="boss-hp-text">1200 / 1200</span>
+        </div>
+        <div class="boss-track"><div id="boss-hp-fill" class="boss-fill" style="width:100%"></div></div>
+      </div>
+    </div>
+
+    <!-- TOP-RIGHT CORNER: Live Mini-Radar & Score & Quick Actions -->
+    <div class="hud-corner hud-tr cyber-panel">
+      <div class="panel-accent cyan"></div>
+      <div class="tr-grid">
+        <div class="radar-wrap">
+          <canvas id="radar-canvas" width="118" height="118"></canvas>
+          <div class="radar-ring-label">RADAR</div>
+        </div>
+        <div class="tr-stats">
+          <div class="score-box">
+            <span class="stat-k">SCORE</span>
+            <strong id="hud-score">0</strong>
+          </div>
+          <div class="score-box">
+            <span class="stat-k">BIO-CREDITS</span>
+            <strong id="hud-credits" class="emerald">350</strong>
+          </div>
+          <div class="tr-buttons">
+            <button id="hud-armory-btn" class="hud-mini-btn emerald" title="Bio-Armory [B]">☣ [B]</button>
+            <button id="hud-mute-btn" class="hud-mini-btn" title="Audio [M]">🔊</button>
+            <button id="hud-globe-btn" class="hud-mini-btn cyan" title="Return to Earth Globe [G]">🌍</button>
+            <button id="hud-logout-btn" class="hud-mini-btn danger" title="Logout">⏏</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM-LEFT CORNER: COMMANDER LYRA PRAISE POP-UP STAGE -->
+    <div id="praise-stage" class="praise-stage">
+      <!-- Minimized Comms Pill when idle -->
+      <button id="lyra-minimized-btn" class="lyra-mini-pill cyber-panel" title="Click or press [C] for Commander Lyra">
+        <img src="/assets/characters/lyra-brief.png" alt="Lyra" class="lyra-mini-thumb" />
+        <div class="lyra-mini-info">
+          <span class="mono-label cyan">CMDR LYRA [C]</span>
+          <span class="lyra-mini-sub">Click for Cheer &amp; Tips</span>
+        </div>
+      </button>
+
+      <!-- Active Animated Praise Pop-Up Card -->
+      <div id="lyra-popup" class="lyra-popup hidden">
+        <div class="lyra-sparkle-layer" id="lyra-sparkles"></div>
+        <div class="lyra-portrait-container">
+          <div class="lyra-holo-halo"></div>
+          <img id="lyra-popup-img" src="/assets/characters/lyra-praise.png" alt="Commander Lyra Praise" class="lyra-popup-img" />
+        </div>
+        <div class="lyra-dialogue-card cyber-panel-hero">
+          <div class="lyra-card-top">
+            <span id="lyra-badge" class="lyra-badge">★ STELLAR WORK!</span>
+            <span class="lyra-title">COMMANDER LYRA</span>
+          </div>
+          <p id="lyra-quote" class="lyra-quote">Brilliant shot, Ace! That poison cloud melted them clean!</p>
+          <div id="lyra-bonus-chip" class="lyra-bonus-chip hidden">+50 BIO-CREDITS</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM-CENTER: 5-WEAPON TOXIN ARSENAL + ULTIMATE + HEAL -->
+    <div class="hud-bottom-center">
+      <div class="weapon-dock cyber-panel">
+        <button class="weapon-slot active" data-weapon="0">
+          <span class="wk-key">1</span>
+          <span class="wk-icon emerald">🧪</span>
+          <span class="wk-name">VENOM FANG</span>
+          <span class="wk-tier" id="wk-tier-0">T1</span>
+        </button>
+        <button class="weapon-slot" data-weapon="1">
+          <span class="wk-key">2</span>
+          <span class="wk-icon acid">☣</span>
+          <span class="wk-name">BLIGHT FLASK</span>
+          <span class="wk-tier" id="wk-tier-1">T1</span>
+        </button>
+        <button class="weapon-slot" data-weapon="2">
+          <span class="wk-key">3</span>
+          <span class="wk-icon violet">⚡</span>
+          <span class="wk-name">CONTAGION</span>
+          <span class="wk-tier" id="wk-tier-2">T1</span>
+        </button>
+        <button class="weapon-slot" data-weapon="3">
+          <span class="wk-key">4</span>
+          <span class="wk-icon gold">☀</span>
+          <span class="wk-name">SOLAR IGNITE</span>
+          <span class="wk-tier" id="wk-tier-3">T1</span>
+        </button>
+        <button class="weapon-slot" data-weapon="4">
+          <span class="wk-key">5</span>
+          <span class="wk-icon cyan">⚔</span>
+          <span class="wk-name">SERPENT BLADE</span>
+          <span class="wk-tier" id="wk-tier-4">T1</span>
+        </button>
+
+        <div class="dock-divider"></div>
+
+        <button id="skill-heal-btn" class="skill-orb" title="Nano-Repair Stim [Q]">
+          <span class="wk-key">Q</span>
+          <span class="orb-icon">✚</span>
+          <span class="orb-label">HEAL</span>
+          <span id="heal-cd-overlay" class="cd-overlay"></span>
+        </button>
+
+        <button id="skill-ult-btn" class="skill-orb ult" title="Orbital Plague Barrage [R]">
+          <span class="wk-key">R</span>
+          <span class="orb-icon">☄</span>
+          <span class="orb-label" id="ult-pct">0%</span>
+          <span id="ult-fill-overlay" class="ult-fill"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- BOTTOM-RIGHT CORNER: Phase Dash + Controls + Live Kill Feed -->
+    <div class="hud-corner hud-br cyber-panel">
+      <div class="panel-accent gold"></div>
+      <div class="br-dash-row">
+        <div class="dash-gauge">
+          <span class="dash-label">PHASE DASH [SPACE]</span>
+          <div class="dash-track"><div id="dash-fill" class="dash-fill" style="width:100%"></div></div>
+        </div>
+        <span class="rmb-chip">RMB: FLASK</span>
+      </div>
+      <div id="kill-feed" class="kill-feed"></div>
+      <div class="controls-strip">WASD Move · LMB Fire · 1-5 Weapons · B Armory · C Cheer</div>
+    </div>
+  </section>
+
+  <!-- ==================== MODALS: BIO-ARMORY & GAME OVER ==================== -->
+  <div id="armory-modal" class="modal-backdrop hidden">
+    <div class="modal-card cyber-panel-hero">
+      <div class="cyber-corner c-tl"></div><div class="cyber-corner c-tr"></div>
+      <div class="cyber-corner c-bl"></div><div class="cyber-corner c-br"></div>
+      <div class="modal-head">
+        <div>
+          <div class="mono-label emerald">ORBITAL BIO-ENGINEERING</div>
+          <h2>WEAPON &amp; TOXIN ARMORY</h2>
+        </div>
+        <div class="modal-head-right">
+          <span class="credits-pill big">◈ <span id="armory-credits">350</span> CREDITS</span>
+          <button id="close-armory-btn" class="hud-chip-btn danger">✕ Close [ESC]</button>
+        </div>
+      </div>
+      <div id="armory-grid" class="armory-grid"></div>
+    </div>
+  </div>
+
+  <div id="gameover-modal" class="modal-backdrop hidden">
+    <div class="modal-card cyber-panel-hero gameover-card">
+      <div class="cyber-corner c-tl"></div><div class="cyber-corner c-tr"></div>
+      <div class="cyber-corner c-bl"></div><div class="cyber-corner c-br"></div>
+      <div class="gameover-layout">
+        <img src="/assets/characters/lyra-hype.png" alt="Commander Lyra" class="gameover-lyra" />
+        <div class="gameover-body">
+          <div class="mono-label gold">EXTRACTION COMPLETE</div>
+          <h2 id="gameover-title">VALIANT DEFENSE, ACE!</h2>
+          <p id="gameover-quote">“Your tactical data is uploaded to Earth Command—ready for another drop?”</p>
+          <div class="go-stats">
+            <div class="go-stat"><span>FINAL SCORE</span><strong id="go-score">0</strong></div>
+            <div class="go-stat"><span>WAVE REACHED</span><strong id="go-wave">1</strong></div>
+            <div class="go-stat"><span>POISON KILLS</span><strong id="go-poison">0</strong></div>
+            <div class="go-stat"><span>BEST COMBO</span><strong id="go-combo">0</strong></div>
+          </div>
+          <div class="go-actions">
+            <button id="retry-arena-btn" class="btn-primary-glow">↻ REDEPLOY SECTOR</button>
+            <button id="return-globe-btn" class="btn-secondary-glass">🌍 EARTH GLOBE COMMAND</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

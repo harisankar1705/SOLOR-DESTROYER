@@ -1,0 +1,7 @@
+node_modules/
+data/.session_secret
+data/users.json
+data/*.tmp
+.env
+.env.*
+*.log
