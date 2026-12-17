@@ -6,9 +6,9 @@
   <title>EARTH // Venom Vanguard 3D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Orbitron:wght@500;700;800;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Noto+Sans+JP:wght@700;900&family=Noto+Sans+Malayalam:wght@700;800&family=Orbitron:wght@500;700;800;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/styles.css?v=6" />
   <script type="importmap">
   {
     "imports": {
@@ -224,18 +224,20 @@
         <div><span class="stat-k">WAVE</span><strong id="hub-best-wave">1</strong></div>
         <div><span class="stat-k">POISON KILLS</span><strong id="hub-poison-kills">0</strong></div>
       </div>
+      <div class="hub-db-row">
+        <span id="hub-db-pill" class="db-pill">SQLITE VAULT · SYNCING</span>
+      </div>
     </div>
 
     <!-- Top-Center: Orbital Globe Title & Spin Toggle (from earth_zoom (2).html!) -->
     <div class="hub-top-center cyber-panel">
       <div class="telemetry-row">
         <span class="pulse-dot emerald"></span>
-        <span>ORBITAL THREAT GLOBE // SELECT DEPLOYMENT ZONE</span>
+        <span>ORBITAL EARTH COMMAND</span>
       </div>
       <div class="hub-globe-actions">
         <button id="globe-spin-btn" class="hud-chip-btn">⏸ Pause Spin</button>
         <button id="globe-reset-btn" class="hud-chip-btn">⊕ Malabar [76.3°E, 10°N]</button>
-        <button id="hub-armory-btn" class="hud-chip-btn emerald">☣ Bio-Armory</button>
       </div>
     </div>
 
@@ -247,17 +249,63 @@
         <button id="hub-logout-btn" class="hud-chip-btn danger">⏏ Sign Out</button>
       </div>
       <div class="telemetry-sub">DRAG EARTH TO ROTATE · SCROLL TO ZOOM</div>
+      <div id="hub-recent-matches" class="match-history-list hub-mh-panel">
+        <div class="mh-empty">No recent combat drops logged yet.</div>
+      </div>
     </div>
 
-    <!-- Left/Bottom-Left: Sector Selector Dock -->
-    <div class="hub-sector-panel cyber-panel">
+    <!-- Left Side Icon Rail: Dress (Character Arc), Guns (Armory), Spin for Money -->
+    <div id="hub-left-dock" class="hub-left-dock" aria-label="Dashboard Quick Actions">
+      <button id="hub-character-btn" class="hub-rail-btn" title="Character Arc (Outfit / Hero)">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8.5 3.5L10 6h4l1.5-2.5"/>
+          <path d="M8.5 3.5L6.5 8l2 2.5L6 20.5h12l-2.5-10 2-2.5-2-4.5"/>
+          <path d="M8.5 10.5h7"/>
+        </svg>
+        <span>ARC</span>
+      </button>
+
+      <button id="hub-armory-btn" class="hub-rail-btn guns" title="Guns &amp; Bio-Armory">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10h14l2-2h2v3h-2v2h-5l-1.5 5H9l1.2-5H6l-2 3H2l1-6z"/>
+          <path d="M10 10V7.5h4"/>
+        </svg>
+        <span>GUNS</span>
+      </button>
+
+      <button id="hub-spin-btn" class="hub-rail-btn spin" title="Spin Wheel for Bio-Credits">
+        <span id="hub-spin-badge" class="rail-badge">3</span>
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/>
+          <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+        </svg>
+        <span>SPIN</span>
+      </button>
+    </div>
+
+    <!-- Entrance Primary CTA: Parallelogram PLAY Button (reveals Hotspots on click) -->
+    <div id="hub-play-stage" class="hub-play-stage">
+      <button id="hub-play-btn" class="btn-play-parallelogram">
+        <span class="para-inner">
+          <span class="para-play-tri">▶</span>
+          <span>PLAY</span>
+        </span>
+      </button>
+    </div>
+
+    <!-- Hotspot Selector Dock (Shown ONLY after clicking PLAY) -->
+    <div id="hub-sector-panel" class="hub-sector-panel cyber-panel hidden">
       <div class="panel-accent"></div>
-      <div class="section-heading">PLANETARY HOTSPOTS</div>
+      <div class="sector-panel-head">
+        <div class="section-heading" style="margin-bottom:0;">HOTSPOT ZONES</div>
+        <button id="hub-hotspot-back-btn" class="hud-chip-btn" style="padding:3px 9px;font-size:10px;">← BACK</button>
+      </div>
       <div id="sector-list" class="sector-cards"></div>
     </div>
 
-    <!-- Right/Bottom-Right: Selected Sector Briefing + Big Deploy CTA -->
-    <div class="hub-deploy-panel cyber-panel">
+    <!-- Selected Hotspot Briefing + Drop CTA (Shown ONLY after clicking PLAY) -->
+    <div id="hub-deploy-panel" class="hub-deploy-panel cyber-panel hidden">
       <div class="panel-accent gold"></div>
       <div class="sector-preview-head">
         <span id="selected-sector-code" class="mono-label emerald">SECTOR 01</span>
@@ -281,6 +329,7 @@
     <canvas id="game-canvas"></canvas>
     <div id="floating-dmg-layer" class="floating-dmg-layer"></div>
     <div id="screen-vignette-fx" class="screen-vignette-fx"></div>
+    <div id="ads-scope-fx" class="ads-scope-fx"></div>
 
     <!-- Custom Dynamic Reticle -->
     <div id="crosshair" class="crosshair">
@@ -289,7 +338,11 @@
       <div class="ch-hit" id="ch-hit"></div>
     </div>
 
-    <!-- TOP-LEFT CORNER: Operator Vitals & Bio-Shield -->
+    <div id="pointer-lock-hint" class="pointer-lock-hint hidden">
+      <span>🎯 CLICK ARENA TO LOCK 360° AIM · <strong>RMB</strong> ADS · <strong id="kb-badge-cam-hint">[P]</strong> CAMERA · <strong>ESC</strong> UNLOCK</span>
+    </div>
+
+    <!-- TOP-LEFT CORNER: Operator Identity (Plus Optional Top Vitals Mirror) -->
     <div class="hud-corner hud-tl cyber-panel">
       <div class="panel-accent"></div>
       <div class="hud-vital-head">
@@ -303,13 +356,15 @@
         </div>
       </div>
 
-      <div class="bar-block">
-        <div class="bar-label"><span>BIO-ARMOR HP</span><span id="hud-hp-text">100 / 100</span></div>
-        <div class="bar-track hp"><div id="hud-hp-fill" class="bar-fill hp" style="width:100%"></div></div>
-      </div>
-      <div class="bar-block">
-        <div class="bar-label"><span>AEGIS SHIELD</span><span id="hud-shield-text">60 / 60</span></div>
-        <div class="bar-track shield"><div id="hud-shield-fill" class="bar-fill shield" style="width:100%"></div></div>
+      <div id="top-vitals-mirror" class="hidden">
+        <div class="bar-block">
+          <div class="bar-label"><span>BIO-ARMOR HP</span><span id="hud-hp-text">100 / 100</span></div>
+          <div class="bar-track hp"><div id="hud-hp-fill" class="bar-fill hp" style="width:100%"></div></div>
+        </div>
+        <div class="bar-block">
+          <div class="bar-label"><span>AEGIS SHIELD</span><span id="hud-shield-text">60 / 60</span></div>
+          <div class="bar-track shield"><div id="hud-shield-fill" class="bar-fill shield" style="width:100%"></div></div>
+        </div>
       </div>
     </div>
 
@@ -356,9 +411,12 @@
             <strong id="hud-credits" class="emerald">350</strong>
           </div>
           <div class="tr-buttons">
-            <button id="hud-armory-btn" class="hud-mini-btn emerald" title="Bio-Armory [B]">☣ [B]</button>
-            <button id="hud-mute-btn" class="hud-mini-btn" title="Audio [M]">🔊</button>
-            <button id="hud-globe-btn" class="hud-mini-btn cyan" title="Return to Earth Globe [G]">🌍</button>
+            <button id="hud-camera-btn" class="hud-mini-btn gold" title="Switch View: TPS (Free Fire) / FPS (Valorant) / Arcade"><span aria-hidden="true">🎥</span> <span id="hud-cam-label">TPS</span> <span id="kb-badge-camera">[P]</span></button>
+            <button id="hud-character-btn" class="hud-mini-btn cyan" title="Change Character Arc">🎭</button>
+            <button id="hud-armory-btn" class="hud-mini-btn emerald" title="Bio-Armory &amp; Gun Parts">☣ <span id="kb-badge-armory">[B]</span></button>
+            <button id="hud-top-settings-btn" class="hud-mini-btn cyan" title="Settings, Keybinds &amp; User Guide">⚙ <span id="kb-badge-settings">[V]</span></button>
+            <button id="hud-mute-btn" class="hud-mini-btn" title="Audio">🔊</button>
+            <button id="hud-globe-btn" class="hud-mini-btn cyan" title="Return to Earth Globe">🌍</button>
             <button id="hud-logout-btn" class="hud-mini-btn danger" title="Logout">⏏</button>
           </div>
         </div>
@@ -368,10 +426,10 @@
     <!-- BOTTOM-LEFT CORNER: COMMANDER LYRA PRAISE POP-UP STAGE -->
     <div id="praise-stage" class="praise-stage">
       <!-- Minimized Comms Pill when idle -->
-      <button id="lyra-minimized-btn" class="lyra-mini-pill cyber-panel" title="Click or press [C] for Commander Lyra">
+      <button id="lyra-minimized-btn" class="lyra-mini-pill cyber-panel" title="Click for Commander Lyra">
         <img src="/assets/characters/lyra-brief.png" alt="Lyra" class="lyra-mini-thumb" />
         <div class="lyra-mini-info">
-          <span class="mono-label cyan">CMDR LYRA [C]</span>
+          <span class="mono-label cyan">CMDR LYRA <span id="kb-badge-cheer">[C]</span></span>
           <span class="lyra-mini-sub">Click for Cheer &amp; Tips</span>
         </div>
       </button>
@@ -394,55 +452,100 @@
       </div>
     </div>
 
-    <!-- BOTTOM-CENTER: 5-WEAPON TOXIN ARSENAL + ULTIMATE + HEAL -->
-    <div class="hud-bottom-center">
-      <div class="weapon-dock cyber-panel">
+    <!-- SIDE SCROLLABLE GUN BAR & SKILLS -->
+    <aside id="side-gun-dock" class="side-gun-dock cyber-panel" data-side="left" aria-label="Weapons Dock">
+      <div class="side-dock-head">
+        <span class="side-dock-title">GUNS</span>
+        <button id="side-parts-btn" class="side-parts-chip" title="Customize Gun Parts">⚙ PARTS</button>
+      </div>
+
+      <div id="side-weapon-scroll" class="side-weapon-scroll">
         <button class="weapon-slot active" data-weapon="0">
-          <span class="wk-key">1</span>
-          <span class="wk-icon emerald">🧪</span>
-          <span class="wk-name">VENOM FANG</span>
+          <span class="wk-key" id="kb-badge-weapon1">1</span>
+          <span class="wk-svg" id="wk-svg-0"></span>
+          <span class="wk-name">VENOM</span>
           <span class="wk-tier" id="wk-tier-0">T1</span>
         </button>
         <button class="weapon-slot" data-weapon="1">
-          <span class="wk-key">2</span>
-          <span class="wk-icon acid">☣</span>
-          <span class="wk-name">BLIGHT FLASK</span>
+          <span class="wk-key" id="kb-badge-weapon2">2</span>
+          <span class="wk-svg" id="wk-svg-1"></span>
+          <span class="wk-name">BLIGHT</span>
           <span class="wk-tier" id="wk-tier-1">T1</span>
         </button>
         <button class="weapon-slot" data-weapon="2">
-          <span class="wk-key">3</span>
-          <span class="wk-icon violet">⚡</span>
+          <span class="wk-key" id="kb-badge-weapon3">3</span>
+          <span class="wk-svg" id="wk-svg-2"></span>
           <span class="wk-name">CONTAGION</span>
           <span class="wk-tier" id="wk-tier-2">T1</span>
         </button>
         <button class="weapon-slot" data-weapon="3">
-          <span class="wk-key">4</span>
-          <span class="wk-icon gold">☀</span>
-          <span class="wk-name">SOLAR IGNITE</span>
+          <span class="wk-key" id="kb-badge-weapon4">4</span>
+          <span class="wk-svg" id="wk-svg-3"></span>
+          <span class="wk-name">SOLAR</span>
           <span class="wk-tier" id="wk-tier-3">T1</span>
         </button>
         <button class="weapon-slot" data-weapon="4">
-          <span class="wk-key">5</span>
-          <span class="wk-icon cyan">⚔</span>
-          <span class="wk-name">SERPENT BLADE</span>
+          <span class="wk-key" id="kb-badge-weapon5">5</span>
+          <span class="wk-svg" id="wk-svg-4"></span>
+          <span class="wk-name">SERPENT</span>
           <span class="wk-tier" id="wk-tier-4">T1</span>
         </button>
+        <button class="weapon-slot" data-weapon="5">
+          <span class="wk-key" id="kb-badge-weapon6">6</span>
+          <span class="wk-svg" id="wk-svg-5"></span>
+          <span class="wk-name">VIPER SG</span>
+          <span class="wk-tier" id="wk-tier-5">T1</span>
+        </button>
+        <button class="weapon-slot" data-weapon="6">
+          <span class="wk-key" id="kb-badge-weapon7">7</span>
+          <span class="wk-svg" id="wk-svg-6"></span>
+          <span class="wk-name">RAILGUN</span>
+          <span class="wk-tier" id="wk-tier-6">T1</span>
+        </button>
+      </div>
 
-        <div class="dock-divider"></div>
-
-        <button id="skill-heal-btn" class="skill-orb" title="Nano-Repair Stim [Q]">
-          <span class="wk-key">Q</span>
+      <div class="side-skills-row">
+        <button id="skill-heal-btn" class="skill-orb" title="Nano-Repair Stim">
+          <span class="wk-key" id="kb-badge-heal">Q</span>
           <span class="orb-icon">✚</span>
           <span class="orb-label">HEAL</span>
           <span id="heal-cd-overlay" class="cd-overlay"></span>
         </button>
 
-        <button id="skill-ult-btn" class="skill-orb ult" title="Orbital Plague Barrage [R]">
-          <span class="wk-key">R</span>
+        <button id="skill-ult-btn" class="skill-orb ult" title="Orbital Plague Barrage">
+          <span class="wk-key" id="kb-badge-ult">R</span>
           <span class="orb-icon">☄</span>
           <span class="orb-label" id="ult-pct">0%</span>
           <span id="ult-fill-overlay" class="ult-fill"></span>
         </button>
+      </div>
+    </aside>
+
+    <!-- BOTTOM-CENTER: SLIM HEALTH & SHIELD BAR ONLY -->
+    <div class="hud-bottom-center">
+      <div id="bottom-vitals-bar" class="bottom-vitals-bar cyber-panel" data-style="segmented" data-size="standard">
+        <div class="bot-vitals-col">
+          <div class="bot-vitals-head">
+            <div class="bot-hp-title">
+              <span class="pulse-dot emerald" id="bot-hp-dot"></span>
+              <span>HP</span>
+              <strong id="hud-bot-hp-text" class="bot-hp-num">100 / 100</strong>
+            </div>
+            <div class="bot-shield-title">
+              <span>SHD</span>
+              <strong id="hud-bot-shield-text" class="bot-shd-num">60 / 60</strong>
+            </div>
+          </div>
+          <div class="bot-hp-track">
+            <div id="hud-bot-hp-fill" class="bot-hp-fill" style="width:100%"></div>
+            <div class="bot-hp-segments" aria-hidden="true"></div>
+          </div>
+          <div class="bot-shield-track">
+            <div id="hud-bot-shield-fill" class="bot-shield-fill" style="width:100%"></div>
+          </div>
+        </div>
+
+        <button id="hud-settings-btn" class="hud-gear-btn" title="Settings, Keybinds &amp; User Guide">⚙</button>
       </div>
     </div>
 
@@ -451,32 +554,300 @@
       <div class="panel-accent gold"></div>
       <div class="br-dash-row">
         <div class="dash-gauge">
-          <span class="dash-label">PHASE DASH [SPACE]</span>
+          <span class="dash-label">PHASE DASH <span id="kb-badge-dash">[SHIFT]</span></span>
           <div class="dash-track"><div id="dash-fill" class="dash-fill" style="width:100%"></div></div>
         </div>
-        <span class="rmb-chip">RMB: FLASK</span>
+        <span class="rmb-chip">RMB: ADS · <span id="kb-badge-flask">[F]</span> FLASK</span>
       </div>
       <div id="kill-feed" class="kill-feed"></div>
-      <div class="controls-strip">WASD Move · LMB Fire · 1-5 Weapons · B Armory · C Cheer</div>
+      <div id="controls-strip" class="controls-strip">WASD Move · SPACE Jump · CTRL Crouch · SHIFT Dash · RMB ADS · P View</div>
     </div>
   </section>
 
-  <!-- ==================== MODALS: BIO-ARMORY & GAME OVER ==================== -->
+  <!-- ==================== CHARACTER ARC SELECTOR MODAL (REFERENCE THEME) ==================== -->
+  <div id="character-arc-modal" class="modal-backdrop hidden">
+    <div class="arc-modal-sheet">
+      <div class="arc-modal-topbar">
+        <div class="arc-seg-bar" role="tablist" aria-label="Character Arc Categories">
+          <button type="button" class="arc-seg-tab active" data-cat="all">All</button>
+          <button type="button" class="arc-seg-tab" data-cat="tactical">Tactical</button>
+          <button type="button" class="arc-seg-tab" data-cat="stealth">Stealth</button>
+          <button type="button" class="arc-seg-tab" data-cat="vanguard">Vanguard</button>
+        </div>
+        <button id="close-char-arc-btn" class="arc-close-btn" title="Close [ESC]">✕</button>
+      </div>
+
+      <div class="arc-subpill-row">
+        <div id="char-arc-sync-pill" class="arc-sync-pill">ARC-06 · CURED LEATHER · READY FOR DEPLOY</div>
+      </div>
+
+      <div class="arc-studio-grid">
+        <!-- Left: Live 3D Turntable + Roster Selector -->
+        <div class="arc-preview-col">
+          <div class="arc-preview-card">
+            <div class="arc-preview-head">
+              <div>
+                <div id="char-preview-role" class="arc-kicker">BIO-ALCHEMIST</div>
+                <h2 id="char-preview-name" class="arc-hero-title">Plague Vanguard</h2>
+              </div>
+              <span id="char-preview-badge" class="arc-status-pill">EQUIPPED</span>
+            </div>
+            <div class="arc-canvas-stage">
+              <canvas id="char-preview-canvas"></canvas>
+              <div class="arc-drag-hint">DRAG TO ROTATE 360°</div>
+            </div>
+            <p id="char-preview-desc" class="arc-hero-desc"></p>
+          </div>
+
+          <div id="char-roster-grid" class="arc-roster-grid"></div>
+        </div>
+
+        <!-- Right: 2-Column Clean Metric Cards (Reference Theme) + Equip Action -->
+        <div class="arc-metrics-col">
+          <div id="char-metrics-grid" class="arc-metrics-grid"></div>
+
+          <div class="arc-equip-footer">
+            <button id="equip-character-btn" class="arc-cta-btn big">
+              <span>SELECT &amp; EQUIP CHARACTER</span>
+              <span>➤</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== SPIN FOR MONEY WHEEL MODAL ==================== -->
+  <div id="spin-modal" class="modal-backdrop hidden">
+    <div class="modal-card cyber-panel-hero spin-modal-card">
+      <div class="cyber-corner c-tl"></div><div class="cyber-corner c-tr"></div>
+      <div class="cyber-corner c-bl"></div><div class="cyber-corner c-br"></div>
+      <div class="modal-head">
+        <div>
+          <div class="mono-label gold">ORBITAL SUPPLY ROULETTE</div>
+          <h2>SPIN FOR BIO-CREDITS</h2>
+        </div>
+        <div class="modal-head-right">
+          <span class="credits-pill big">◈ <span id="spin-credits">350</span></span>
+          <span class="rank-pill" id="spin-free-pill">FREE SPINS: 3</span>
+          <button id="close-spin-btn" class="hud-chip-btn danger">✕ Close [ESC]</button>
+        </div>
+      </div>
+
+      <div class="spin-stage">
+        <div class="spin-pointer" aria-hidden="true">▼</div>
+        <div id="spin-wheel-rotator" class="spin-wheel-rotator">
+          <svg id="spin-wheel-svg" viewBox="0 0 320 320" width="300" height="300"></svg>
+        </div>
+        <div class="spin-hub-cap">◈</div>
+      </div>
+
+      <div id="spin-result-banner" class="spin-result-banner">Spin the wheel to win Bio-Credits or extra Free Spins!</div>
+
+      <button id="spin-action-btn" class="btn-primary-glow" style="margin-top:10px;">
+        <span id="spin-btn-label">🎰 USE FREE SPIN (3 LEFT)</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== MODALS: BIO-ARMORY, GUN PARTS & HUD SETTINGS ==================== -->
   <div id="armory-modal" class="modal-backdrop hidden">
-    <div class="modal-card cyber-panel-hero">
+    <div class="modal-card cyber-panel-hero armory-modal-card">
       <div class="cyber-corner c-tl"></div><div class="cyber-corner c-tr"></div>
       <div class="cyber-corner c-bl"></div><div class="cyber-corner c-br"></div>
       <div class="modal-head">
         <div>
           <div class="mono-label emerald">ORBITAL BIO-ENGINEERING</div>
-          <h2>WEAPON &amp; TOXIN ARMORY</h2>
+          <h2>WEAPON &amp; GUN PARTS ARMORY</h2>
         </div>
         <div class="modal-head-right">
           <span class="credits-pill big">◈ <span id="armory-credits">350</span> CREDITS</span>
           <button id="close-armory-btn" class="hud-chip-btn danger">✕ Close [ESC]</button>
         </div>
       </div>
+
+      <div class="armory-section-label">MODULAR 3D GUN PARTS (EQUIPS ON ALL WEAPONS &amp; 3D HERO)</div>
+      <div id="gunparts-grid" class="gunparts-grid"></div>
+
+      <div class="armory-section-label" style="margin-top:16px;">PRIMARY WEAPON TIERS</div>
       <div id="armory-grid" class="armory-grid"></div>
+    </div>
+  </div>
+
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card cyber-panel-hero settings-modal-card">
+      <div class="cyber-corner c-tl"></div><div class="cyber-corner c-tr"></div>
+      <div class="cyber-corner c-bl"></div><div class="cyber-corner c-br"></div>
+      <div class="modal-head">
+        <div>
+          <div class="mono-label cyan">SYSTEM CONFIG · KEYBINDS · MANUAL</div>
+          <h2>GAME SETTINGS &amp; USER GUIDE</h2>
+        </div>
+        <div class="modal-head-right">
+          <button id="close-settings-btn" class="hud-chip-btn danger">✕ Close [ESC]</button>
+        </div>
+      </div>
+
+      <div class="settings-tabs" role="tablist">
+        <button type="button" class="settings-tab active" data-stab="hud">🎛 HUD &amp; HEALTH BAR</button>
+        <button type="button" class="settings-tab" data-stab="keys">⌨ KEYBINDINGS</button>
+        <button type="button" class="settings-tab" data-stab="guide">📖 USER GUIDE</button>
+      </div>
+
+      <!-- TAB 1: HUD & HEALTH BAR -->
+      <div id="stab-hud" class="settings-panel active">
+        <div class="settings-body">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Camera Perspective Mode</div>
+              <div class="setting-sub">Switch anytime with [P]: Over-the-Shoulder (Free Fire), First-Person (Valorant), or Classic Top-Down.</div>
+            </div>
+            <div class="seg-btn-group" id="set-camera-mode">
+              <button type="button" class="seg-btn" data-val="tps">TPS (Free Fire)</button>
+              <button type="button" class="seg-btn" data-val="fps">FPS (Valorant)</button>
+              <button type="button" class="seg-btn" data-val="arcade">Classic Top</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Mouse Aim Sensitivity (TPS / FPS)</div>
+              <div class="setting-sub">Adjust 360° pointer-lock turn speed and precision aiming responsiveness.</div>
+            </div>
+            <div class="settings-range-wrap">
+              <input type="range" id="set-mouse-sens" min="0.3" max="2.5" step="0.05" value="1.0" />
+              <span id="set-mouse-sens-val" class="range-val-chip">1.00x</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Health Bar Position</div>
+              <div class="setting-sub">Choose where the slim HP &amp; Shield bar displays while playing.</div>
+            </div>
+            <div class="seg-btn-group" id="set-hp-position">
+              <button type="button" class="seg-btn" data-val="bottom">Bottom Center</button>
+              <button type="button" class="seg-btn" data-val="top">Top Left</button>
+              <button type="button" class="seg-btn" data-val="both">Both</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Health Bar Visual Style</div>
+              <div class="setting-sub">Segmented tactical ticks, solid plasma, or crimson combat alert.</div>
+            </div>
+            <div class="seg-btn-group" id="set-hp-style">
+              <button type="button" class="seg-btn" data-val="segmented">Segmented</button>
+              <button type="button" class="seg-btn" data-val="solid">Solid Plasma</button>
+              <button type="button" class="seg-btn" data-val="crimson">Crimson Alert</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Health Bar Size</div>
+              <div class="setting-sub">Compact, standard, or wide bottom health bar size.</div>
+            </div>
+            <div class="seg-btn-group" id="set-hp-size">
+              <button type="button" class="seg-btn" data-val="compact">Compact</button>
+              <button type="button" class="seg-btn" data-val="standard">Standard</button>
+              <button type="button" class="seg-btn" data-val="large">Large</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Side Gun Scroll Dock Position</div>
+              <div class="setting-sub">Pin the scrollable weapon &amp; skills bar to the left or right screen edge.</div>
+            </div>
+            <div class="seg-btn-group" id="set-gun-side">
+              <button type="button" class="seg-btn" data-val="left">Left Side</button>
+              <button type="button" class="seg-btn" data-val="right">Right Side</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Mouse Wheel Switches Weapons</div>
+              <div class="setting-sub">ON: scroll wheel cycles guns 1–5 in combat. OFF: scroll wheel zooms camera.</div>
+            </div>
+            <button type="button" id="set-wheel-gun-toggle" class="toggle-chip">OFF</button>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">3D Overhead Character Health Bar</div>
+              <div class="setting-sub">Display a floating HP &amp; Shield bar above your Plague Vanguard Hero in 3D space.</div>
+            </div>
+            <button type="button" id="set-overhead-toggle" class="toggle-chip">OFF</button>
+          </div>
+
+          <div class="settings-footer">
+            <button type="button" id="settings-open-armory-btn" class="btn-primary-glow">☣ CUSTOMIZE GUN PARTS IN ARMORY</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: CUSTOM KEYBINDINGS -->
+      <div id="stab-keys" class="settings-panel">
+        <div class="keys-toolbar">
+          <span class="setting-sub">Click any key button and press your preferred key to rebind. Press ESC to cancel.</span>
+          <button type="button" id="reset-keybinds-btn" class="hud-chip-btn danger">↺ Reset Defaults</button>
+        </div>
+        <div id="keybinds-list" class="keybinds-list"></div>
+      </div>
+
+      <!-- TAB 3: USER GUIDE -->
+      <div id="stab-guide" class="settings-panel">
+        <div class="guide-grid">
+          <div class="guide-card">
+            <h4>🎮 CONTROLS &amp; TACTICAL MOVEMENT</h4>
+            <ul id="guide-controls-list">
+              <li><strong>Camera View:</strong> Press <code id="guide-cam-key">P</code> to cycle <strong>TPS (Free Fire)</strong>, <strong>FPS (Valorant)</strong>, and <strong>Classic</strong></li>
+              <li><strong>Move / Strafe:</strong> <code id="guide-move-keys">W A S D</code> (or Arrow Keys)</li>
+              <li><strong>Jump &amp; Crouch:</strong> <code id="guide-jump-key">SPACE</code> to jump · <code id="guide-crouch-key">CTRL</code> to crouch behind Jersey barriers</li>
+              <li><strong>Phase Dash:</strong> <code id="guide-dash-key">SHIFT</code> — burst dodge with brief invulnerability</li>
+              <li><strong>360° Aim, ADS &amp; Fire:</strong> Click canvas to lock mouse · <strong>LMB</strong> Fire · <strong>RMB</strong> ADS Scope Zoom · <strong>ESC</strong> Unlock</li>
+              <li><strong>Quick Blight Flask:</strong> Press <code id="guide-flask-key">F</code> anytime to lob an acid flask (or RMB in Classic mode)</li>
+              <li><strong>Switch Guns:</strong> Side Gun Bar (scroll/click) or <code id="guide-gun-keys">1 – 7</code></li>
+            </ul>
+          </div>
+
+          <div class="guide-card">
+            <h4>☠ TOXIN COMBOS &amp; ARSENAL</h4>
+            <ul>
+              <li><strong>1 · Venom Fang:</strong> Fast dart repeater that stacks Venom DoT &amp; slows enemies.</li>
+              <li><strong>2 · Blight Flask:</strong> Creates Acid Pools that melt armor (+35% damage taken).</li>
+              <li><strong>3 · Contagion Beam:</strong> Neurotoxin lightning chaining across up to 3 enemies.</li>
+              <li><strong>4 · Solar Igniter:</strong> Hit poisoned foes to detonate <strong>TOXIC IGNITION</strong> blasts!</li>
+              <li><strong>5 · Serpent Blade:</strong> Sweeping energy wave that cleaves &amp; knocks back swarms.</li>
+              <li><strong>6 · Viper Scattergun:</strong> 5-pellet toxic spread burst for close swarms.</li>
+              <li><strong>7 · Cryo Railgun:</strong> High-velocity piercing bolt that shreds enemy lines.</li>
+            </ul>
+          </div>
+
+          <div class="guide-card">
+            <h4>🔧 GUN PARTS &amp; UPGRADES</h4>
+            <ul>
+              <li>Open the <strong>Bio-Armory</strong> (<code id="guide-armory-key">B</code> or <strong>⚙ PARTS</strong> on the side dock).</li>
+              <li>Install <strong>Barrel</strong>, <strong>Toxin Core</strong>, <strong>Chamber/Mag</strong>, and <strong>Optic/Stock</strong> parts.</li>
+              <li>Parts appear visually on your 3D Hero's weapon and boost Damage, Fire Rate, Crit, Max HP &amp; Shield!</li>
+            </ul>
+          </div>
+
+          <div class="guide-card">
+            <h4>🛡 SURVIVAL, HEADSHOTS &amp; BOSS WAVES</h4>
+            <ul>
+              <li><strong>1.8x Critical Headshots:</strong> Aim for the head in <strong>TPS</strong> / <strong>FPS</strong> mode to trigger precision headshot crits!</li>
+              <li><strong>Aegis Shield</strong> regenerates automatically after 3.2s out of danger.</li>
+              <li>Use <strong>Nano-Repair Heal</strong> (<code id="guide-heal-key">Q</code>) to restore HP &amp; Shield on cooldown.</li>
+              <li>Charge <strong>Orbital Plague Barrage</strong> (<code id="guide-ult-key">R</code>) to rain orbital acid strikes!</li>
+              <li><strong>Apex Bio-Leviathans</strong> spawn every 3rd wave—duck behind concrete Jersey barriers and bunkers for cover!</li>
+            </ul>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -493,9 +864,12 @@
           <div class="go-stats">
             <div class="go-stat"><span>FINAL SCORE</span><strong id="go-score">0</strong></div>
             <div class="go-stat"><span>WAVE REACHED</span><strong id="go-wave">1</strong></div>
+            <div class="go-stat"><span>HEADSHOTS</span><strong id="go-headshots">0</strong></div>
             <div class="go-stat"><span>POISON KILLS</span><strong id="go-poison">0</strong></div>
             <div class="go-stat"><span>BEST COMBO</span><strong id="go-combo">0</strong></div>
+            <div class="go-stat"><span>DURATION</span><strong id="go-duration">0:00</strong></div>
           </div>
+          <div id="go-recent-matches" class="match-history-list go-history"></div>
           <div class="go-actions">
             <button id="retry-arena-btn" class="btn-primary-glow">↻ REDEPLOY SECTOR</button>
             <button id="return-globe-btn" class="btn-secondary-glass">🌍 EARTH GLOBE COMMAND</button>
@@ -506,6 +880,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
-  <script type="module" src="/js/main.js"></script>
+  <script type="module" src="/js/main.js?v=6"></script>
 </body>
 </html>

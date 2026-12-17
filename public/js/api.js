@@ -5,17 +5,59 @@ const LOCAL_CURRENT_KEY = 'earth_vanguard_local_session';
 function defaultStats(faction = 'venom') {
   return {
     faction,
+    characterId: 'plague',
     level: 1,
     xp: 0,
     credits: 350,
+    freeSpins: 3,
     bestScore: 0,
     highestWave: 1,
     totalKills: 0,
     poisonKills: 0,
+    headshots: 0,
     comboBest: 0,
     preferredSector: 'malabar',
     unlockedSectors: ['malabar', 'tokyo', 'sahara', 'arctic'],
-    weaponLevels: { venom: 1, blight: 1, contagion: 1, solar: 1, serpent: 1 },
+    weaponLevels: { venom: 1, blight: 1, contagion: 1, solar: 1, serpent: 1, viper: 1, railgun: 1 },
+    gunParts: {
+      equipped: { barrel: 'std', core: 'std', mag: 'std', optic: 'std' },
+      unlocked: { barrel: ['std'], core: ['std'], mag: ['std'], optic: ['std'] },
+    },
+    hudSettings: {
+      hpPosition: 'bottom',
+      hpStyle: 'segmented',
+      hpSize: 'standard',
+      overheadHpBar: false,
+      gunSide: 'left',
+      wheelSwitchesGun: false,
+      cameraMode: 'tps',
+      mouseSensitivity: 1.0,
+    },
+    keybinds: {
+      moveUp: 'KeyW',
+      moveDown: 'KeyS',
+      moveLeft: 'KeyA',
+      moveRight: 'KeyD',
+      jump: 'Space',
+      dash: 'ShiftLeft',
+      crouch: 'ControlLeft',
+      heal: 'KeyQ',
+      ult: 'KeyR',
+      quickFlask: 'KeyF',
+      cameraToggle: 'KeyP',
+      weapon1: 'Digit1',
+      weapon2: 'Digit2',
+      weapon3: 'Digit3',
+      weapon4: 'Digit4',
+      weapon5: 'Digit5',
+      weapon6: 'Digit6',
+      weapon7: 'Digit7',
+      armory: 'KeyB',
+      settings: 'KeyV',
+      cheer: 'KeyC',
+      mute: 'KeyM',
+      globe: 'KeyG',
+    },
   };
 }
 
@@ -23,15 +65,21 @@ class AuthClient {
   constructor() {
     this.token = localStorage.getItem(TOKEN_KEY) || '';
     this.serverOnline = false;
+    this.dbInfo = null;
   }
 
   async checkServer() {
     try {
       const res = await fetch('/api/health', { cache: 'no-store' });
       this.serverOnline = res.ok;
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        this.dbInfo = data?.db || null;
+      }
       return res.ok;
     } catch {
       this.serverOnline = false;
+      this.dbInfo = null;
       return false;
     }
   }
@@ -180,12 +228,37 @@ class AuthClient {
     if (await this.checkServer()) {
       try {
         const data = await this.request('/api/leaderboard', 'GET');
+        if (data.db) this.dbInfo = data.db;
         return data.leaderboard || [];
       } catch {
         return [];
       }
     }
     return [{ username: 'ace', displayName: 'Commander Ace', level: 3, bestScore: 4850 }];
+  }
+
+  async recordMatch(payload) {
+    if (this.serverOnline && this.token) {
+      try {
+        const data = await this.request('/api/matches', 'POST', payload);
+        return data.recent || [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  async fetchRecentMatches() {
+    if (this.serverOnline && this.token) {
+      try {
+        const data = await this.request('/api/matches/recent', 'GET');
+        return data.matches || [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
   }
 }
 

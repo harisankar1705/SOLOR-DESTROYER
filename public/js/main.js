@@ -1,16 +1,46 @@
-import { api } from './api.js';
-import { sound } from './audio.js';
-import { EarthGlobeController, SECTORS } from './earthGlobe.js';
-import { PraiseDirector } from './praise.js';
-import { EarthArenaGame } from './game3d.js';
-import { WEAPONS, upgradeCost } from './weapons.js';
+import { api } from './api.js?v=6';
+import { sound } from './audio.js?v=6';
+import { EarthGlobeController, SECTORS } from './earthGlobe.js?v=6';
+import { PraiseDirector } from './praise.js?v=6';
+import { EarthArenaGame } from './game3d.js?v=6';
+import { CHARACTERS, DEFAULT_CHARACTER_ID, getCharacterById } from './characters.js?v=6';
+import { CharacterArcPreview } from './characterPreview.js?v=6';
+import {
+  WEAPONS,
+  GUN_PART_SLOTS,
+  KEYBIND_ACTIONS,
+  DEFAULT_KEYBINDS,
+  upgradeCost,
+  normalizeGunParts,
+  normalizeHudSettings,
+  normalizeKeybinds,
+  formatKeyCode,
+  buildWeaponSchematicSvg,
+} from './weapons.js?v=6';
 
 const globe = new EarthGlobeController();
 const praise = new PraiseDirector();
+const charPreview = new CharacterArcPreview('char-preview-canvas');
 
 let currentUser = null;
 let selectedSectorId = 'malabar';
 let saveDebounce = null;
+let listeningKeyAction = null;
+let arcCategoryFilter = 'all';
+let previewCharacterId = DEFAULT_CHARACTER_ID;
+let wheelDeg = 0;
+let spinningNow = false;
+
+const SPIN_PRIZES = [
+  { label: '◈ 100', credits: 100, spins: 0, color: '#0f2940', text: '#20f5a6' },
+  { label: '◈ 250', credits: 250, spins: 0, color: '#143b52', text: '#67e8f9' },
+  { label: '◈ 500', credits: 500, spins: 0, color: '#0f2940', text: '#ffcb47' },
+  { label: '◈ 150', credits: 150, spins: 0, color: '#143b52', text: '#9eff3b' },
+  { label: '★ 1200', credits: 1200, spins: 0, color: '#422006', text: '#fde047' },
+  { label: '◈ 300', credits: 300, spins: 0, color: '#143b52', text: '#2dd4ff' },
+  { label: '+2 SPINS', credits: 50, spins: 2, color: '#2e1065', text: '#e9d5ff' },
+  { label: '◈ 750', credits: 750, spins: 0, color: '#0f2940', text: '#34d399' },
+];
 
 // Screen references
 const screens = {
@@ -59,19 +89,130 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 }
 
+function metricIconSvg(icon) {
+  const icons = {
+    shield: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 5-3.2 8.7-7 10-3.8-1.3-7-5-7-10V6l7-3z"/></svg>',
+    pulse: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2.5-5 4 10 2.5-5H21"/></svg>',
+    speed: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 17a7 7 0 1 1 14 0"/><path d="M12 12l4-4"/><circle cx="12" cy="14" r="1.4"/></svg>',
+    crit: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>',
+    power: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+    alloy: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="9" y="14" width="6" height="6" rx="1.5"/><path d="M10 7h4M9 10l2 4M15 10l-2 4"/></svg>',
+  };
+  return icons[icon] || icons.shield;
+}
+
+function renderMetricCardHtml(m, compact = false) {
+  const toneCls = m.tone === 'warn' ? 'warn' : '';
+  return `
+    <div class="arc-metric-card ${compact ? 'compact' : ''}">
+      <div class="arc-metric-head">
+        <span class="arc-metric-icon">${metricIconSvg(m.icon)}</span>
+        <span class="arc-metric-label">${escapeHtml(m.label)}</span>
+      </div>
+      <div class="arc-metric-bar ${toneCls}"></div>
+      <div class="arc-metric-val-row">
+        <strong class="arc-metric-val">${escapeHtml(m.value)}</strong>
+        <span class="arc-metric-unit">${escapeHtml(m.unit)}</span>
+      </div>
+      <div class="arc-metric-status ${toneCls}">${escapeHtml(m.status)}</div>
+    </div>`;
+}
+
+function formatDurationSec(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function syncDbStatusPill() {
+  const pill = document.getElementById('hub-db-pill');
+  const isCloud = Boolean(api.dbInfo?.cloudOnline || /supabase/i.test(api.dbInfo?.engine || ''));
+  const dbLabel = isCloud ? 'SUPABASE CLOUD' : 'SQLITE DB';
+  if (pill) {
+    if (api.serverOnline && api.dbInfo) {
+      pill.className = 'db-pill';
+      pill.textContent = `${dbLabel} · ${api.dbInfo.usersCount ?? 0} OPS · ${api.dbInfo.matchesCount ?? 0} RUNS`;
+    } else {
+      pill.className = 'db-pill offline';
+      pill.textContent = 'LOCAL VAULT MODE';
+    }
+  }
+  const authPill = document.getElementById('server-status-pill');
+  if (authPill) {
+    authPill.innerHTML = api.serverOnline
+      ? `<span class="pulse-dot emerald"></span>${dbLabel} ONLINE (${api.dbInfo?.usersCount ?? 0} OPS)`
+      : '<span class="pulse-dot cyan"></span>LOCAL VAULT MODE';
+  }
+}
+
+function renderMatchHistory(targetId, matches) {
+  const box = document.getElementById(targetId);
+  if (!box) return;
+  if (!matches || matches.length === 0) {
+    box.innerHTML = '<div class="mh-empty">No combat sorties logged yet.</div>';
+    return;
+  }
+  box.innerHTML = matches.slice(0, 6).map((m) => {
+    const sec = SECTORS.find((s) => s.id === m.sectorId);
+    const secTag = sec ? sec.code : String(m.sectorId || 'SECTOR').toUpperCase();
+    const camTag = (m.cameraMode || 'tps').toUpperCase();
+    return `
+      <div class="mh-row">
+        <div>
+          <strong>${escapeHtml(secTag)} · W${m.waveReached || 1}</strong>
+          <div class="mh-meta">${escapeHtml(camTag)} · ${m.kills || 0} KILLS · ${m.headshots || 0} HS · ${formatDurationSec(m.durationSec)}</div>
+        </div>
+        <strong>${Number(m.score || 0).toLocaleString()}</strong>
+      </div>
+    `;
+  }).join('');
+}
+
+let matchFetchInFlight = false;
+async function refreshRecentMatches() {
+  if (!currentUser || matchFetchInFlight) return;
+  matchFetchInFlight = true;
+  try {
+    const matches = await api.fetchRecentMatches();
+    renderMatchHistory('hub-recent-matches', matches);
+    syncDbStatusPill();
+  } finally {
+    matchFetchInFlight = false;
+  }
+}
+
 function syncProfileToHub() {
   if (!currentUser) return;
   const st = currentUser.stats;
+  if (st.freeSpins === undefined) st.freeSpins = 3;
+  const charCfg = getCharacterById(st.characterId);
+  st.characterId = charCfg.id;
   document.getElementById('hub-operator-name').textContent = currentUser.displayName || currentUser.username;
-  document.getElementById('hub-operator-rank').textContent = `LVL ${st.level} · ${(st.faction || 'venom').toUpperCase()}`;
+  document.getElementById('hub-operator-rank').textContent = `LVL ${st.level} · ${(st.faction || 'venom').toUpperCase()} · ${charCfg.code}`;
   document.getElementById('hub-operator-credits').textContent = `◈ ${st.credits}`;
   document.getElementById('hub-best-score').textContent = Number(st.bestScore || 0).toLocaleString();
   document.getElementById('hub-best-wave').textContent = st.highestWave || 1;
   document.getElementById('hub-poison-kills').textContent = st.poisonKills || 0;
+
+  const spinBadge = document.getElementById('hub-spin-badge');
+  if (spinBadge) {
+    spinBadge.textContent = st.freeSpins > 0 ? String(st.freeSpins) : '◈';
+  }
+  syncDbStatusPill();
+  refreshRecentMatches();
+}
+
+function setHubHotspotsOpen(open) {
+  document.getElementById('hub-play-stage')?.classList.toggle('hidden', open);
+  document.getElementById('hub-sector-panel')?.classList.toggle('hidden', !open);
+  document.getElementById('hub-deploy-panel')?.classList.toggle('hidden', !open);
+  globe.setMarkersVisible(open);
 }
 
 function renderSectorCards() {
   const container = document.getElementById('sector-list');
+  const hotspotSvg = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 2C7.8 2 4.5 5.3 4.5 9.4C4.5 14.8 12 22 12 22C12 22 19.5 14.8 19.5 9.4C19.5 5.3 16.2 2 12 2Z" fill="currentColor" opacity="0.24" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="9.4" r="2.8" fill="currentColor"/></svg>';
   container.innerHTML = SECTORS.map(
     (sec) => `
     <button class="sector-card ${sec.id === selectedSectorId ? 'active' : ''}" data-sector="${sec.id}">
@@ -79,7 +220,7 @@ function renderSectorCards() {
         <strong>${sec.name}</strong>
         <small>${sec.code} · ${sec.coordsLabel}</small>
       </div>
-      <span class="mono-label emerald">▶</span>
+      <span class="hotspot-pin-icon">${hotspotSvg}</span>
     </button>`
   ).join('');
 
@@ -107,11 +248,101 @@ function selectSector(id, fly = true) {
 
 function enterGlobeHub(user) {
   currentUser = user;
+  currentUser.stats.characterId = getCharacterById(currentUser.stats.characterId).id;
+  currentUser.stats.gunParts = normalizeGunParts(currentUser.stats.gunParts);
+  currentUser.stats.hudSettings = normalizeHudSettings(currentUser.stats.hudSettings);
+  currentUser.stats.keybinds = normalizeKeybinds(currentUser.stats.keybinds);
   selectedSectorId = user.stats?.preferredSector || 'malabar';
   syncProfileToHub();
   renderSectorCards();
   selectSector(selectedSectorId, true);
+  applyHudSettings();
+  syncKeybindLabels();
+  refreshWeaponDockSvgs();
+  setHubHotspotsOpen(false);
   setPhase('globe');
+}
+
+function refreshWeaponDockSvgs() {
+  const gp = normalizeGunParts(currentUser?.stats?.gunParts);
+  WEAPONS.forEach((w, idx) => {
+    const el = document.getElementById(`wk-svg-${idx}`);
+    if (el) el.innerHTML = buildWeaponSchematicSvg(idx, w.color, gp.equipped);
+  });
+}
+
+function syncKeybindLabels() {
+  const kb = normalizeKeybinds(currentUser?.stats?.keybinds);
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setTxt('kb-badge-weapon1', formatKeyCode(kb.weapon1));
+  setTxt('kb-badge-weapon2', formatKeyCode(kb.weapon2));
+  setTxt('kb-badge-weapon3', formatKeyCode(kb.weapon3));
+  setTxt('kb-badge-weapon4', formatKeyCode(kb.weapon4));
+  setTxt('kb-badge-weapon5', formatKeyCode(kb.weapon5));
+  setTxt('kb-badge-weapon6', formatKeyCode(kb.weapon6));
+  setTxt('kb-badge-weapon7', formatKeyCode(kb.weapon7));
+  setTxt('kb-badge-heal', formatKeyCode(kb.heal));
+  setTxt('kb-badge-ult', formatKeyCode(kb.ult));
+  setTxt('kb-badge-dash', `[${formatKeyCode(kb.dash)}]`);
+  setTxt('kb-badge-flask', `[${formatKeyCode(kb.quickFlask)}]`);
+  setTxt('kb-badge-camera', `[${formatKeyCode(kb.cameraToggle)}]`);
+  setTxt('kb-badge-cam-hint', `[${formatKeyCode(kb.cameraToggle)}]`);
+  setTxt('kb-badge-armory', `[${formatKeyCode(kb.armory)}]`);
+  setTxt('kb-badge-settings', `[${formatKeyCode(kb.settings)}]`);
+  setTxt('kb-badge-cheer', `[${formatKeyCode(kb.cheer)}]`);
+
+  const moveStr = `${formatKeyCode(kb.moveUp)}${formatKeyCode(kb.moveLeft)}${formatKeyCode(kb.moveDown)}${formatKeyCode(kb.moveRight)}`;
+  const gunStr = `${formatKeyCode(kb.weapon1)}-${formatKeyCode(kb.weapon7)}`;
+  setTxt(
+    'controls-strip',
+    `${moveStr} Move · ${formatKeyCode(kb.jump)} Jump · ${formatKeyCode(kb.crouch)} Crouch · ${formatKeyCode(kb.dash)} Dash · RMB ADS · ${formatKeyCode(kb.cameraToggle)} View · ${gunStr} Guns`
+  );
+
+  // Sync dynamic keys inside the User Guide tab
+  setTxt('guide-cam-key', formatKeyCode(kb.cameraToggle));
+  setTxt('guide-move-keys', `${formatKeyCode(kb.moveUp)} ${formatKeyCode(kb.moveLeft)} ${formatKeyCode(kb.moveDown)} ${formatKeyCode(kb.moveRight)}`);
+  setTxt('guide-jump-key', formatKeyCode(kb.jump));
+  setTxt('guide-crouch-key', formatKeyCode(kb.crouch));
+  setTxt('guide-dash-key', formatKeyCode(kb.dash));
+  setTxt('guide-flask-key', formatKeyCode(kb.quickFlask));
+  setTxt('guide-gun-keys', `${formatKeyCode(kb.weapon1)} – ${formatKeyCode(kb.weapon7)}`);
+  setTxt('guide-armory-key', formatKeyCode(kb.armory));
+  setTxt('guide-heal-key', formatKeyCode(kb.heal));
+  setTxt('guide-ult-key', formatKeyCode(kb.ult));
+}
+
+function updateCameraButtonBadge(mode) {
+  const label = mode === 'fps' ? 'FPS' : mode === 'arcade' ? 'ARC' : 'TPS';
+  const el = document.getElementById('hud-cam-label');
+  if (el) el.textContent = label;
+}
+
+function applyHudSettings() {
+  const cfg = normalizeHudSettings(currentUser?.stats?.hudSettings);
+  if (currentUser?.stats) currentUser.stats.hudSettings = cfg;
+
+  const botBar = document.getElementById('bottom-vitals-bar');
+  const topMirror = document.getElementById('top-vitals-mirror');
+  const sideDock = document.getElementById('side-gun-dock');
+
+  if (botBar) {
+    botBar.classList.toggle('hidden', cfg.hpPosition === 'top');
+    botBar.dataset.style = cfg.hpStyle;
+    botBar.dataset.size = cfg.hpSize;
+  }
+  if (topMirror) {
+    topMirror.classList.toggle('hidden', cfg.hpPosition === 'bottom');
+  }
+  if (sideDock) {
+    sideDock.dataset.side = cfg.gunSide;
+  }
+  updateCameraButtonBadge(cfg.cameraMode);
+  if (document.body.classList.contains('phase-arena')) {
+    game.refreshEquipment();
+  }
 }
 
 function saveStatsDebounced(extra = {}) {
@@ -127,14 +358,50 @@ const game = new EarthArenaGame({
   onPraise: (cat, opts) => praise.trigger(cat, opts),
   onSaveProgress: (extra) => saveStatsDebounced(extra),
   onOpenArmory: () => openArmory(),
-  onGameOver: (res) => {
+  onOpenSettings: () => openSettings(),
+  onCameraModeChange: (mode) => {
+    updateCameraButtonBadge(mode);
+    if (currentUser?.stats) {
+      currentUser.stats.hudSettings = normalizeHudSettings({
+        ...(currentUser.stats.hudSettings || {}),
+        cameraMode: mode,
+      });
+      saveStatsDebounced();
+    }
+    const settingsModal = document.getElementById('settings-modal');
+    if (settingsModal && !settingsModal.classList.contains('hidden')) {
+      renderSettingsModal();
+    }
+  },
+  onGameOver: async (res) => {
     document.getElementById('go-score').textContent = res.score.toLocaleString();
     document.getElementById('go-wave').textContent = res.wave;
+    const hsEl = document.getElementById('go-headshots');
+    if (hsEl) hsEl.textContent = res.headshots || 0;
     document.getElementById('go-poison').textContent = res.poisonKills;
     document.getElementById('go-combo').textContent = `x${res.comboBest}`;
+    const durEl = document.getElementById('go-duration');
+    if (durEl) durEl.textContent = formatDurationSec(res.durationSec || 0);
     document.getElementById('gameover-modal').classList.remove('hidden');
+
     syncProfileToHub();
-    api.saveProfile(currentUser.stats);
+    await api.saveProfile(currentUser.stats);
+    const matches = await api.recordMatch({
+      sectorId: res.sectorId,
+      cameraMode: res.cameraMode,
+      score: res.score,
+      waveReached: res.wave,
+      kills: res.kills || 0,
+      headshots: res.headshots || 0,
+      poisonKills: res.poisonKills || 0,
+      comboBest: res.comboBest || 0,
+      durationSec: res.durationSec || 0,
+    });
+    renderMatchHistory('go-recent-matches', matches);
+    renderMatchHistory('hub-recent-matches', matches);
+    await api.checkServer();
+    syncDbStatusPill();
+    refreshLeaderboard();
   },
   onHudUpdate: ({ hero, score, wave, enemiesLeft, combo, boss, stats }) => {
     document.getElementById('hud-player-name').textContent = currentUser?.displayName || 'Ace';
@@ -142,10 +409,32 @@ const game = new EarthArenaGame({
     const xpPct = Math.min(100, Math.round((stats.xp / (stats.level * 300)) * 100));
     document.getElementById('hud-xp-fill').style.width = `${xpPct}%`;
 
-    document.getElementById('hud-hp-text').textContent = `${Math.ceil(hero.hp)} / ${hero.maxHp}`;
-    document.getElementById('hud-hp-fill').style.width = `${Math.max(0, (hero.hp / hero.maxHp) * 100)}%`;
-    document.getElementById('hud-shield-text').textContent = `${Math.ceil(hero.shield)} / ${hero.maxShield}`;
-    document.getElementById('hud-shield-fill').style.width = `${Math.max(0, (hero.shield / hero.maxShield) * 100)}%`;
+    const hpPct = Math.max(0, (hero.hp / hero.maxHp) * 100);
+    const shdPct = Math.max(0, (hero.shield / hero.maxShield) * 100);
+    const hpText = `${Math.ceil(hero.hp)} / ${hero.maxHp}`;
+    const shdText = `${Math.ceil(hero.shield)} / ${hero.maxShield}`;
+
+    // Top mirror bars (shown when configured in Settings)
+    document.getElementById('hud-hp-text').textContent = hpText;
+    document.getElementById('hud-hp-fill').style.width = `${hpPct}%`;
+    document.getElementById('hud-shield-text').textContent = shdText;
+    document.getElementById('hud-shield-fill').style.width = `${shdPct}%`;
+
+    // Bottom primary health & shield bars
+    const botHpEl = document.getElementById('hud-bot-hp-fill');
+    const botHpTxt = document.getElementById('hud-bot-hp-text');
+    const botShdEl = document.getElementById('hud-bot-shield-fill');
+    const botShdTxt = document.getElementById('hud-bot-shield-text');
+    if (botHpEl && botHpTxt) {
+      botHpTxt.textContent = hpText;
+      botHpEl.style.width = `${hpPct}%`;
+      botHpEl.classList.toggle('hp-crit', hpPct <= 28);
+      botHpEl.classList.toggle('hp-warn', hpPct > 28 && hpPct <= 55);
+    }
+    if (botShdEl && botShdTxt) {
+      botShdTxt.textContent = shdText;
+      botShdEl.style.width = `${shdPct}%`;
+    }
 
     document.getElementById('hud-wave-label').textContent = `WAVE ${wave}`;
     document.getElementById('hud-enemies-left').textContent = `HOSTILES: ${enemiesLeft}`;
@@ -196,13 +485,243 @@ async function launchArena() {
 
   document.getElementById('gameover-modal').classList.add('hidden');
   document.getElementById('hud-sector-label').textContent = `${sec.code} · ${sec.name.toUpperCase()}`;
+  applyHudSettings();
+  syncKeybindLabels();
+  refreshWeaponDockSvgs();
   setPhase('arena');
   game.start(sec, currentUser);
 }
 
-// Bio-Armory Modal
+// Character Arc Modal (Reference Metric Theme + Live 3D Preview)
+function renderCharacterArcModal() {
+  if (!currentUser) return;
+  const equippedId = getCharacterById(currentUser.stats.characterId).id;
+  const previewChar = getCharacterById(previewCharacterId);
+  previewCharacterId = previewChar.id;
+
+  const isEq = previewChar.id === equippedId;
+  document.getElementById('char-arc-sync-pill').textContent =
+    `${previewChar.code} · ${previewChar.suitMaterial.toUpperCase()} · ${isEq ? 'EQUIPPED' : 'READY FOR DEPLOY'}`;
+  document.getElementById('char-preview-role').textContent = `${previewChar.role} · ${previewChar.badgeText}`;
+  document.getElementById('char-preview-name').textContent = previewChar.name;
+  document.getElementById('char-preview-desc').textContent = previewChar.summary;
+
+  const badgeEl = document.getElementById('char-preview-badge');
+  badgeEl.textContent = isEq ? 'EQUIPPED' : 'PREVIEW';
+  badgeEl.classList.toggle('is-equipped', isEq);
+
+  const equipBtn = document.getElementById('equip-character-btn');
+  equipBtn.classList.toggle('equipped', isEq);
+  equipBtn.innerHTML = isEq
+    ? '<span>✓ CHARACTER EQUIPPED</span><span>★</span>'
+    : `<span>SELECT ${previewChar.name.toUpperCase()}</span><span>➤</span>`;
+
+  document.querySelectorAll('.arc-seg-tab').forEach((tab) => {
+    tab.classList.toggle('active', tab.dataset.cat === arcCategoryFilter);
+  });
+
+  const filtered = arcCategoryFilter === 'all'
+    ? CHARACTERS
+    : CHARACTERS.filter((c) => c.category === arcCategoryFilter);
+
+  const rosterGrid = document.getElementById('char-roster-grid');
+  rosterGrid.innerHTML = filtered.map((c) => `
+    <button type="button" class="arc-roster-btn ${c.id === previewChar.id ? 'selected' : ''}" data-char="${c.id}">
+      <div class="arc-roster-left">
+        <span class="arc-roster-swatch" style="background:${c.accent}"></span>
+        <div style="min-width:0;">
+          <div class="arc-roster-name">${escapeHtml(c.name)}</div>
+          <div class="arc-roster-sub">${escapeHtml(c.code)} · ${escapeHtml(c.gearLabel)}</div>
+        </div>
+      </div>
+      ${c.id === equippedId ? '<span class="arc-roster-eq">ACTIVE</span>' : ''}
+    </button>
+  `).join('');
+
+  rosterGrid.querySelectorAll('.arc-roster-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sound.playClick();
+      previewCharacterId = btn.dataset.char;
+      renderCharacterArcModal();
+    });
+  });
+
+  document.getElementById('char-metrics-grid').innerHTML = previewChar.metrics
+    .map((m) => renderMetricCardHtml(m, false))
+    .join('');
+
+  charPreview.setCharacter(previewChar.id, game.hero?.activeWeapon || 0);
+}
+
+function openCharacterArc() {
+  if (!currentUser) return;
+  closeSpinModal();
+  closeArmory();
+  closeSettings();
+  if (document.body.classList.contains('phase-arena')) game.setPaused(true);
+  previewCharacterId = getCharacterById(currentUser.stats.characterId).id;
+  document.getElementById('character-arc-modal').classList.remove('hidden');
+  renderCharacterArcModal();
+  charPreview.start();
+}
+
+// ==================== SPIN FOR MONEY WHEEL SYSTEM ====================
+function buildSpinWheelSvg() {
+  const svg = document.getElementById('spin-wheel-svg');
+  if (!svg || svg.childElementCount > 0) return;
+  const cx = 160, cy = 160, r = 154;
+  const sliceDeg = 360 / SPIN_PRIZES.length;
+  let markup = '';
+
+  SPIN_PRIZES.forEach((seg, idx) => {
+    const startDeg = idx * sliceDeg - sliceDeg / 2 - 90;
+    const endDeg = startDeg + sliceDeg;
+    const a1 = (startDeg * Math.PI) / 180;
+    const a2 = (endDeg * Math.PI) / 180;
+    const x1 = cx + Math.cos(a1) * r;
+    const y1 = cy + Math.sin(a1) * r;
+    const x2 = cx + Math.cos(a2) * r;
+    const y2 = cy + Math.sin(a2) * r;
+    const midDeg = idx * sliceDeg;
+    markup += `
+      <path d="M${cx},${cy} L${x1.toFixed(2)},${y1.toFixed(2)} A${r},${r} 0 0,1 ${x2.toFixed(2)},${y2.toFixed(2)} Z"
+        fill="${seg.color}" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
+      <g transform="translate(${cx},${cy}) rotate(${midDeg})">
+        <text x="0" y="-102" fill="${seg.text}" font-size="14" font-weight="800" text-anchor="middle"
+          font-family="Orbitron, system-ui, sans-serif">${seg.label}</text>
+      </g>`;
+  });
+  svg.innerHTML = markup;
+}
+
+function renderSpinModal() {
+  if (!currentUser) return;
+  const st = currentUser.stats;
+  if (st.freeSpins === undefined) st.freeSpins = 3;
+  buildSpinWheelSvg();
+
+  document.getElementById('spin-credits').textContent = st.credits;
+  document.getElementById('spin-free-pill').textContent = `FREE SPINS: ${st.freeSpins}`;
+
+  const btn = document.getElementById('spin-action-btn');
+  const label = document.getElementById('spin-btn-label');
+  const canPaid = st.credits >= 100;
+  btn.disabled = spinningNow || (st.freeSpins <= 0 && !canPaid);
+  label.textContent = spinningNow
+    ? 'SPINNING ORBITAL WHEEL...'
+    : st.freeSpins > 0
+      ? `🎰 USE FREE SPIN (${st.freeSpins} LEFT)`
+      : canPaid
+        ? '🎰 SPIN FOR ◈ 100 CREDITS'
+        : 'NEED ◈ 100 CREDITS (OR CLEAR A WAVE)';
+}
+
+function openSpinModal() {
+  if (!currentUser) return;
+  closeCharacterArc();
+  closeArmory();
+  closeSettings();
+  document.getElementById('spin-modal').classList.remove('hidden');
+  renderSpinModal();
+}
+
+function closeSpinModal() {
+  const modal = document.getElementById('spin-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function executeSpin() {
+  if (!currentUser || spinningNow) return;
+  const st = currentUser.stats;
+  if (st.freeSpins === undefined) st.freeSpins = 3;
+
+  if (st.freeSpins > 0) {
+    st.freeSpins -= 1;
+  } else if (st.credits >= 100) {
+    st.credits -= 100;
+  } else {
+    return;
+  }
+
+  spinningNow = true;
+  renderSpinModal();
+
+  // Weighted prize pick
+  const weights = [20, 18, 12, 20, 4, 15, 6, 5];
+  const totalW = weights.reduce((a, b) => a + b, 0);
+  let roll = Math.random() * totalW;
+  let winIdx = 0;
+  for (let i = 0; i < weights.length; i++) {
+    roll -= weights[i];
+    if (roll <= 0) { winIdx = i; break; }
+  }
+
+  const prize = SPIN_PRIZES[winIdx];
+  const sliceDeg = 360 / SPIN_PRIZES.length;
+  const targetMod = (360 - winIdx * sliceDeg) % 360;
+  const jitter = (Math.random() - 0.5) * 20;
+  const curMod = ((wheelDeg % 360) + 360) % 360;
+  let delta = (targetMod - curMod + 360) % 360;
+  wheelDeg += 360 * 5 + delta + jitter;
+
+  const rotEl = document.getElementById('spin-wheel-rotator');
+  rotEl.style.transform = `rotate(${wheelDeg}deg)`;
+
+  const banner = document.getElementById('spin-result-banner');
+  banner.textContent = 'Spinning for Bio-Credits...';
+
+  let tickCount = 0;
+  const tickTimer = setInterval(() => {
+    sound.playSpinTick();
+    tickCount++;
+    if (tickCount >= 14) clearInterval(tickTimer);
+  }, 240);
+
+  setTimeout(() => {
+    clearInterval(tickTimer);
+    st.credits += prize.credits;
+    st.freeSpins += prize.spins;
+    spinningNow = false;
+    sound.playAuthSuccess();
+    saveStatsDebounced();
+    syncProfileToHub();
+    renderSpinModal();
+    banner.textContent = prize.spins > 0
+      ? `🎉 WON +${prize.spins} FREE SPINS & ◈ ${prize.credits} CREDITS!`
+      : `🎉 JACKPOT! WON ◈ ${prize.credits} BIO-CREDITS!`;
+  }, 4300);
+}
+
+function closeCharacterArc() {
+  const modal = document.getElementById('character-arc-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  charPreview.stop();
+  if (document.body.classList.contains('phase-arena')) game.setPaused(false);
+}
+
+function equipCharacter(characterId) {
+  if (!currentUser) return;
+  const cfg = getCharacterById(characterId);
+  currentUser.stats.characterId = cfg.id;
+  previewCharacterId = cfg.id;
+  sound.playAuthSuccess();
+  saveStatsDebounced();
+  syncProfileToHub();
+  if (document.body.classList.contains('phase-arena')) {
+    game.refreshEquipment();
+  }
+  if (!document.getElementById('character-arc-modal')?.classList.contains('hidden')) {
+    renderCharacterArcModal();
+  }
+}
+
+// Bio-Armory & Gun Parts Modal
 function openArmory() {
   if (!currentUser) return;
+  closeSpinModal();
+  closeCharacterArc();
+  closeSettings();
   if (document.body.classList.contains('phase-arena')) game.setPaused(true);
   renderArmory();
   document.getElementById('armory-modal').classList.remove('hidden');
@@ -213,9 +732,163 @@ function closeArmory() {
   if (document.body.classList.contains('phase-arena')) game.setPaused(false);
 }
 
+// Settings, Keybindings & User Guide Modal
+function openSettings(tab = null) {
+  if (!currentUser) return;
+  closeSpinModal();
+  closeCharacterArc();
+  closeArmory();
+  listeningKeyAction = null;
+  if (document.body.classList.contains('phase-arena')) game.setPaused(true);
+  if (tab) switchSettingsTab(tab);
+  renderSettingsModal();
+  document.getElementById('settings-modal').classList.remove('hidden');
+}
+
+function closeSettings() {
+  listeningKeyAction = null;
+  const modal = document.getElementById('settings-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  if (document.body.classList.contains('phase-arena')) game.setPaused(false);
+}
+
+function switchSettingsTab(tabName) {
+  document.querySelectorAll('.settings-tab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.stab === tabName);
+  });
+  document.querySelectorAll('.settings-panel').forEach((p) => {
+    p.classList.toggle('active', p.id === `stab-${tabName}`);
+  });
+}
+
+function renderKeybindsList() {
+  const list = document.getElementById('keybinds-list');
+  if (!list || !currentUser) return;
+  const kb = normalizeKeybinds(currentUser.stats.keybinds);
+  currentUser.stats.keybinds = kb;
+
+  list.innerHTML = KEYBIND_ACTIONS.map((act) => {
+    const isListening = listeningKeyAction === act.id;
+    const keyText = isListening ? 'PRESS KEY...' : formatKeyCode(kb[act.id]);
+    return `
+      <div class="kb-row">
+        <span class="kb-label">${act.label}</span>
+        <button type="button" class="kb-key-btn ${isListening ? 'listening' : ''}" data-action="${act.id}">
+          ${keyText}
+        </button>
+      </div>`;
+  }).join('');
+
+  list.querySelectorAll('.kb-key-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sound.playClick();
+      listeningKeyAction = listeningKeyAction === btn.dataset.action ? null : btn.dataset.action;
+      renderKeybindsList();
+    });
+  });
+}
+
+function renderSettingsModal() {
+  const cfg = normalizeHudSettings(currentUser?.stats?.hudSettings);
+  if (currentUser?.stats) currentUser.stats.hudSettings = cfg;
+
+  const syncGroup = (groupId, activeVal) => {
+    document.querySelectorAll(`#${groupId} .seg-btn`).forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.val === activeVal);
+    });
+  };
+  syncGroup('set-camera-mode', cfg.cameraMode);
+  syncGroup('set-hp-position', cfg.hpPosition);
+  syncGroup('set-hp-style', cfg.hpStyle);
+  syncGroup('set-hp-size', cfg.hpSize);
+  syncGroup('set-gun-side', cfg.gunSide);
+
+  const sensRange = document.getElementById('set-mouse-sens');
+  const sensVal = document.getElementById('set-mouse-sens-val');
+  if (sensRange) sensRange.value = String(cfg.mouseSensitivity || 1.0);
+  if (sensVal) sensVal.textContent = `${Number(cfg.mouseSensitivity || 1.0).toFixed(2)}x`;
+
+  const wheelBtn = document.getElementById('set-wheel-gun-toggle');
+  if (wheelBtn) {
+    wheelBtn.classList.toggle('active', cfg.wheelSwitchesGun);
+    wheelBtn.textContent = cfg.wheelSwitchesGun ? 'ON' : 'OFF';
+  }
+  const ohBtn = document.getElementById('set-overhead-toggle');
+  if (ohBtn) {
+    ohBtn.classList.toggle('active', cfg.overheadHpBar);
+    ohBtn.textContent = cfg.overheadHpBar ? 'ON' : 'OFF';
+  }
+
+  renderKeybindsList();
+  syncKeybindLabels();
+}
+
 function renderArmory() {
   const st = currentUser.stats;
+  st.gunParts = normalizeGunParts(st.gunParts);
   document.getElementById('armory-credits').textContent = st.credits;
+
+  const gpGrid = document.getElementById('gunparts-grid');
+  if (gpGrid) {
+    gpGrid.innerHTML = GUN_PART_SLOTS.map((slotCfg) => {
+      const unlocked = st.gunParts.unlocked[slotCfg.slot] || ['std'];
+      const equipped = st.gunParts.equipped[slotCfg.slot] || 'std';
+      const buttons = slotCfg.options.map((opt) => {
+        const isOwned = unlocked.includes(opt.id);
+        const isEq = equipped === opt.id;
+        const canAfford = st.credits >= opt.cost;
+        const tag = isEq
+          ? '<span class="emerald">EQUIPPED</span>'
+          : isOwned
+            ? '<span class="cyan">EQUIP</span>'
+            : `<span class="gold">◈ ${opt.cost}</span>`;
+        return `
+          <button
+            type="button"
+            class="gunpart-opt-btn ${isEq ? 'equipped' : ''}"
+            data-slot="${slotCfg.slot}"
+            data-opt="${opt.id}"
+            ${!isOwned && !canAfford ? 'disabled' : ''}
+          >
+            <div class="gunpart-opt-top"><span>${opt.name}</span>${tag}</div>
+            <div class="gunpart-opt-sub">${opt.bonusDesc}</div>
+          </button>`;
+      }).join('');
+      return `
+        <div class="gunpart-slot-card">
+          <div class="gunpart-slot-title">${slotCfg.label}</div>
+          ${buttons}
+        </div>`;
+    }).join('');
+
+    gpGrid.querySelectorAll('.gunpart-opt-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = btn.dataset.slot;
+        const optId = btn.dataset.opt;
+        const slotCfg = GUN_PART_SLOTS.find((s) => s.slot === slot);
+        const opt = slotCfg?.options.find((o) => o.id === optId);
+        if (!opt) return;
+        const unlocked = st.gunParts.unlocked[slot] || ['std'];
+        if (!unlocked.includes(optId)) {
+          if (st.credits < opt.cost) return;
+          st.credits -= opt.cost;
+          unlocked.push(optId);
+          st.gunParts.unlocked[slot] = unlocked;
+        }
+        st.gunParts.equipped[slot] = optId;
+        sound.playAuthSuccess();
+        saveStatsDebounced();
+        syncProfileToHub();
+        refreshWeaponDockSvgs();
+        if (document.body.classList.contains('phase-arena')) {
+          game.refreshEquipment();
+        }
+        renderArmory();
+      });
+    });
+  }
+
   const grid = document.getElementById('armory-grid');
 
   grid.innerHTML = WEAPONS.map((w) => {
@@ -254,6 +927,7 @@ function renderArmory() {
       syncProfileToHub();
       renderArmory();
       if (document.body.classList.contains('phase-arena')) {
+        game.emitHud();
         praise.trigger('manual', {
           force: true,
           badge: 'ARSENAL UPGRADED!',
@@ -372,18 +1046,152 @@ function setupHubAndArenaEvents() {
     selectSector('malabar', false);
   });
 
+  document.getElementById('hub-play-btn')?.addEventListener('click', () => {
+    sound.playClick();
+    setHubHotspotsOpen(true);
+  });
+  document.getElementById('hub-hotspot-back-btn')?.addEventListener('click', () => {
+    sound.playClick();
+    setHubHotspotsOpen(false);
+  });
+
+  document.getElementById('hub-spin-btn')?.addEventListener('click', () => {
+    sound.playClick();
+    openSpinModal();
+  });
+  document.getElementById('close-spin-btn')?.addEventListener('click', closeSpinModal);
+  document.getElementById('spin-action-btn')?.addEventListener('click', executeSpin);
+
+  document.getElementById('hub-character-btn')?.addEventListener('click', () => { sound.playClick(); openCharacterArc(); });
+  document.getElementById('hud-character-btn')?.addEventListener('click', () => { sound.playClick(); openCharacterArc(); });
+  document.getElementById('close-char-arc-btn')?.addEventListener('click', closeCharacterArc);
+  document.getElementById('equip-character-btn')?.addEventListener('click', () => {
+    equipCharacter(previewCharacterId);
+  });
+
+  document.querySelectorAll('.arc-seg-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      sound.playClick();
+      arcCategoryFilter = tab.dataset.cat || 'all';
+      const filtered = arcCategoryFilter === 'all'
+        ? CHARACTERS
+        : CHARACTERS.filter((c) => c.category === arcCategoryFilter);
+      if (filtered.length && !filtered.some((c) => c.id === previewCharacterId)) {
+        previewCharacterId = filtered[0].id;
+      }
+      renderCharacterArcModal();
+    });
+  });
+
   document.getElementById('hub-armory-btn').addEventListener('click', () => { sound.playClick(); openArmory(); });
   document.getElementById('hud-armory-btn').addEventListener('click', () => { sound.playClick(); openArmory(); });
+  document.getElementById('side-parts-btn')?.addEventListener('click', () => { sound.playClick(); openArmory(); });
   document.getElementById('close-armory-btn').addEventListener('click', closeArmory);
+
+  document.getElementById('hud-camera-btn')?.addEventListener('click', () => {
+    sound.playClick();
+    game.cycleCameraMode();
+  });
+  document.getElementById('hud-settings-btn')?.addEventListener('click', () => { sound.playClick(); openSettings(); });
+  document.getElementById('hud-top-settings-btn')?.addEventListener('click', () => { sound.playClick(); openSettings(); });
+  document.getElementById('close-settings-btn')?.addEventListener('click', closeSettings);
+  document.getElementById('settings-open-armory-btn')?.addEventListener('click', () => { sound.playClick(); openArmory(); });
+
+  document.querySelectorAll('.settings-tab').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      sound.playClick();
+      listeningKeyAction = null;
+      switchSettingsTab(tabBtn.dataset.stab);
+      renderKeybindsList();
+    });
+  });
+
+  const wireSegSetting = (groupId, key) => {
+    document.querySelectorAll(`#${groupId} .seg-btn`).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!currentUser) return;
+        sound.playClick();
+        currentUser.stats.hudSettings = normalizeHudSettings(currentUser.stats.hudSettings);
+        currentUser.stats.hudSettings[key] = btn.dataset.val;
+        saveStatsDebounced();
+        applyHudSettings();
+        renderSettingsModal();
+      });
+    });
+  };
+  wireSegSetting('set-camera-mode', 'cameraMode');
+  wireSegSetting('set-hp-position', 'hpPosition');
+  wireSegSetting('set-hp-style', 'hpStyle');
+  wireSegSetting('set-hp-size', 'hpSize');
+  wireSegSetting('set-gun-side', 'gunSide');
+
+  document.getElementById('set-mouse-sens')?.addEventListener('input', (e) => {
+    if (!currentUser) return;
+    const val = Math.max(0.3, Math.min(2.5, Number(e.target.value) || 1.0));
+    currentUser.stats.hudSettings = normalizeHudSettings(currentUser.stats.hudSettings);
+    currentUser.stats.hudSettings.mouseSensitivity = val;
+    const sensVal = document.getElementById('set-mouse-sens-val');
+    if (sensVal) sensVal.textContent = `${val.toFixed(2)}x`;
+    saveStatsDebounced();
+    applyHudSettings();
+  });
+
+  document.getElementById('set-wheel-gun-toggle')?.addEventListener('click', () => {
+    if (!currentUser) return;
+    sound.playClick();
+    currentUser.stats.hudSettings = normalizeHudSettings(currentUser.stats.hudSettings);
+    currentUser.stats.hudSettings.wheelSwitchesGun = !currentUser.stats.hudSettings.wheelSwitchesGun;
+    saveStatsDebounced();
+    applyHudSettings();
+    renderSettingsModal();
+  });
+
+  document.getElementById('set-overhead-toggle')?.addEventListener('click', () => {
+    if (!currentUser) return;
+    sound.playClick();
+    currentUser.stats.hudSettings = normalizeHudSettings(currentUser.stats.hudSettings);
+    currentUser.stats.hudSettings.overheadHpBar = !currentUser.stats.hudSettings.overheadHpBar;
+    saveStatsDebounced();
+    applyHudSettings();
+    renderSettingsModal();
+  });
+
+  document.getElementById('reset-keybinds-btn')?.addEventListener('click', () => {
+    if (!currentUser) return;
+    sound.playClick();
+    listeningKeyAction = null;
+    currentUser.stats.keybinds = { ...DEFAULT_KEYBINDS };
+    saveStatsDebounced();
+    applyHudSettings();
+    renderSettingsModal();
+  });
+
+  // Allow wheel scrolling directly on the side gun bar (scrolls list or switches weapons if list fits)
+  const sideDockEl = document.getElementById('side-gun-dock');
+  const sideScrollEl = document.getElementById('side-weapon-scroll');
+  sideDockEl?.addEventListener('wheel', (e) => {
+    e.stopPropagation();
+    if (!sideScrollEl) return;
+    if (sideScrollEl.scrollHeight <= sideScrollEl.clientHeight + 2 && game.running && !game.paused && game.hero) {
+      e.preventDefault();
+      const dir = Math.sign(e.deltaY);
+      const nextIdx = (game.hero.activeWeapon + dir + WEAPONS.length) % WEAPONS.length;
+      game.selectWeapon(nextIdx);
+    }
+  }, { passive: false });
 
   document.getElementById('deploy-arena-btn').addEventListener('click', launchArena);
 
   const handleLogout = async () => {
     game.stop();
+    charPreview.stop();
     await api.logout();
     currentUser = null;
     document.getElementById('gameover-modal').classList.add('hidden');
+    document.getElementById('spin-modal')?.classList.add('hidden');
+    document.getElementById('character-arc-modal')?.classList.add('hidden');
     document.getElementById('armory-modal').classList.add('hidden');
+    document.getElementById('settings-modal')?.classList.add('hidden');
     setPhase('auth');
     refreshLeaderboard();
   };
@@ -395,6 +1203,7 @@ function setupHubAndArenaEvents() {
     game.stop();
     api.saveProfile(currentUser.stats);
     syncProfileToHub();
+    setHubHotspotsOpen(false);
     setPhase('globe');
   });
 
@@ -402,6 +1211,7 @@ function setupHubAndArenaEvents() {
   document.getElementById('return-globe-btn').addEventListener('click', () => {
     document.getElementById('gameover-modal').classList.add('hidden');
     syncProfileToHub();
+    setHubHotspotsOpen(false);
     setPhase('globe');
   });
 
@@ -413,15 +1223,46 @@ function setupHubAndArenaEvents() {
   document.getElementById('lyra-minimized-btn').addEventListener('click', () => praise.trigger('manual', { force: true }));
 
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape' && !document.getElementById('armory-modal').classList.contains('hidden')) {
+    if (listeningKeyAction && currentUser) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        listeningKeyAction = null;
+        renderKeybindsList();
+        return;
+      }
+      const kb = normalizeKeybinds(currentUser.stats.keybinds);
+      const oldCode = kb[listeningKeyAction];
+      const conflictAction = Object.keys(kb).find((k) => k !== listeningKeyAction && kb[k] === e.code);
+      if (conflictAction) {
+        kb[conflictAction] = oldCode;
+      }
+      kb[listeningKeyAction] = e.code;
+      currentUser.stats.keybinds = kb;
+      listeningKeyAction = null;
+      sound.playAuthSuccess();
+      saveStatsDebounced();
+      applyHudSettings();
+      renderSettingsModal();
+      return;
+    }
+
+    const kb = normalizeKeybinds(currentUser?.stats?.keybinds);
+    if (e.code === 'Escape' && !document.getElementById('spin-modal')?.classList.contains('hidden')) {
+      closeSpinModal();
+    } else if (e.code === 'Escape' && !document.getElementById('character-arc-modal')?.classList.contains('hidden')) {
+      closeCharacterArc();
+    } else if (e.code === 'Escape' && !document.getElementById('armory-modal').classList.contains('hidden')) {
       closeArmory();
-    } else if (e.code === 'KeyM' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+    } else if (e.code === 'Escape' && !document.getElementById('settings-modal')?.classList.contains('hidden')) {
+      closeSettings();
+    } else if (e.code === kb.mute && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
       sound.toggleMute();
       syncMuteIcons();
-    } else if (e.code === 'KeyG' && document.body.classList.contains('phase-arena')) {
+    } else if (e.code === kb.globe && document.body.classList.contains('phase-arena') && !game.paused) {
       document.getElementById('hud-globe-btn').click();
     }
-  });
+  }, true);
 }
 
 async function bootstrap() {
@@ -429,13 +1270,8 @@ async function bootstrap() {
   setupAuthEvents();
   setupHubAndArenaEvents();
 
-  const online = await api.checkServer();
-  const pill = document.getElementById('server-status-pill');
-  if (pill) {
-    pill.innerHTML = online
-      ? '<span class="pulse-dot emerald"></span>AUTH NODE ONLINE'
-      : '<span class="pulse-dot cyan"></span>LOCAL VAULT MODE';
-  }
+  await api.checkServer();
+  syncDbStatusPill();
 
   refreshLeaderboard();
 

@@ -4,20 +4,20 @@ export const SECTORS = [
   {
     id: 'malabar',
     code: 'SECTOR 01',
-    name: 'Malabar Bio-Nexus',
+    name: 'Malabar Scrapyard Road',
     coords: [76.3, 10.0], // Original coordinates from earth_zoom (2).html!
     coordsLabel: '10.00° N · 76.30° E',
     hazard: 'TOXIN AMPLIFIED +15%',
     threat: 'THREAT: STANDARD',
-    desc: 'Lush emerald satellite nexus from the original Earth Zoom beacon. Spore swarms thrive here—perfect for Venom Fang & Blight Flasks.',
+    desc: 'Scrapyard highway lined with wrecked cars, swaying coconut palms, and Madhu Chettan’s tin-sheet tea shop.',
     theme: {
-      skyTop: 0x041524,
-      skyFog: 0x072132,
-      floorPrimary: '#0d2633',
+      skyTop: 0x0f1a22,
+      skyFog: 0x162229,
+      floorPrimary: '#25282e',
       floorAccent: '#20f5a6',
       crystalColor: 0x20f5a6,
       crystalEmissive: 0x0b7a53,
-      sunColor: 0x8ef9ff,
+      sunColor: 0xffe4b8,
       earthTint: 0x38bdf8,
       toxinBonus: 1.15,
       enemyHpMult: 1.0,
@@ -31,16 +31,18 @@ export const SECTORS = [
     coordsLabel: '35.68° N · 139.69° E',
     hazard: 'CHAIN ARC SURGE +20%',
     threat: 'THREAT: ELEVATED',
-    desc: 'High-voltage neon metropolis grid. Conductive relays boost Contagion Beam chains and speed up Ultimate charge.',
+    desc: 'Cyberpunk Shibuya neon metropolis lit in alternating hot-pink & ultraviolet. Conductive relays boost Contagion Beam chains and Ultimate charge.',
     theme: {
-      skyTop: 0x100826,
-      skyFog: 0x180e38,
-      floorPrimary: '#151232',
-      floorAccent: '#c06bff',
-      crystalColor: 0xc06bff,
-      crystalEmissive: 0x6b21a8,
-      sunColor: 0x67e8f9,
-      earthTint: 0x818cf8,
+      skyTop: 0x0e041c,
+      skyFog: 0x190730,
+      floorPrimary: '#120922',
+      floorAccent: '#ff2e93',
+      secondaryAccent: '#a855f7',
+      crystalColor: 0xff2e93,
+      crystalSecondary: 0xa855f7,
+      crystalEmissive: 0x9d174d,
+      sunColor: 0xf5d0fe,
+      earthTint: 0xa855f7,
       toxinBonus: 1.05,
       enemyHpMult: 1.15,
     },
@@ -148,6 +150,7 @@ export class EarthGlobeController {
     this.busy = false;
     this.last = 0;
     this.active = true;
+    this.markersVisible = false;
     this.selectedSectorId = 'malabar';
     this.onSelectSector = null;
 
@@ -311,12 +314,12 @@ export class EarthGlobeController {
       }, 4500);
 
       map.on('load', () => {
-        // Once MapLibre loads its first frame, add glowing sector beacons
+        // Once MapLibre loads its first frame, add glowing sector beacons (hidden until PLAY!)
         for (const sector of SECTORS) {
           const el = document.createElement('div');
-          el.className = 'earth-marker' + (sector.id === this.selectedSectorId ? ' selected' : '');
+          el.className = 'earth-marker' + (sector.id === this.selectedSectorId ? ' selected' : '') + (this.markersVisible ? '' : ' hidden');
           el.title = `${sector.code}: ${sector.name}`;
-          el.innerHTML = '<span class="earth-marker-pulse"></span><span class="earth-marker-core"></span>';
+          el.innerHTML = '<span class="earth-marker-pulse"></span><span class="earth-marker-pin"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 2C7.8 2 4.5 5.3 4.5 9.4C4.5 14.8 12 22 12 22C12 22 19.5 14.8 19.5 9.4C19.5 5.3 16.2 2 12 2Z" fill="currentColor" stroke="#ffffff" stroke-width="1.6"/><circle cx="12" cy="9.4" r="3" fill="#041524"/></svg></span>';
           el.addEventListener('click', (e) => {
             e.stopPropagation();
             this.selectSector(sector.id);
@@ -354,6 +357,13 @@ export class EarthGlobeController {
     this.active = isActive;
     if (isActive && this.map) {
       setTimeout(() => this.map.resize(), 80);
+    }
+  }
+
+  setMarkersVisible(visible) {
+    this.markersVisible = Boolean(visible);
+    for (const item of this.markers.values()) {
+      item.el.classList.toggle('hidden', !this.markersVisible);
     }
   }
 

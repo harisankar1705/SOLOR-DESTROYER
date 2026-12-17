@@ -97,7 +97,19 @@ class SoundEngine {
         this.tone(620, 180, 0.19, 'triangle', 0.12);
         this.noise(0.16, 0.12, 2200);
         break;
+      case 5: // Viper Scatter Shotgun
+        this.tone(180, 48, 0.18, 'sawtooth', 0.15);
+        this.noise(0.19, 0.16, 1200);
+        break;
+      case 6: // Cryo Railgun
+        this.tone(1320, 160, 0.25, 'sawtooth', 0.14);
+        this.tone(880, 220, 0.22, 'sine', 0.1);
+        break;
     }
+  }
+
+  playSpinTick() {
+    this.tone(980, 740, 0.032, 'triangle', 0.055);
   }
 
   playFlaskShatter() {
@@ -120,6 +132,15 @@ class SoundEngine {
 
   playHit() {
     this.tone(540, 220, 0.045, 'triangle', 0.06);
+  }
+
+  playHeadshot() {
+    this.tone(1320, 1760, 0.075, 'triangle', 0.11, 0);
+    this.tone(1980, 2420, 0.09, 'sine', 0.09, 0.03);
+  }
+
+  playJump() {
+    this.tone(190, 420, 0.11, 'sine', 0.065);
   }
 
   playKill() {

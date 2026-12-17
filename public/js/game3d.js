@@ -3,14 +3,14 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { WEAPONS } from './weapons.js';
-import { buildHeroModel, buildEnemyModel, buildArenaEnvironment } from './models.js';
-import { createSoftParticleTexture, createToxicPoolTexture } from './textures.js';
-import { sound } from './audio.js';
+import { WEAPONS, computePartModifiers, normalizeHudSettings, normalizeKeybinds } from './weapons.js?v=6';
+import { buildHeroModel, buildEnemyModel, buildArenaEnvironment, buildFirstPersonViewmodel } from './models.js?v=6';
+import { createSoftParticleTexture, createToxicPoolTexture } from './textures.js?v=6';
+import { sound } from './audio.js?v=6';
 
 export class EarthArenaGame {
   constructor(callbacks) {
-    this.callbacks = callbacks; // { onHudUpdate, onPraise, onGameOver, onSaveProgress, onOpenArmory }
+    this.callbacks = callbacks; // { onHudUpdate, onPraise, onGameOver, onSaveProgress, onOpenArmory, onOpenSettings, onCameraModeChange }
     this.canvas = document.getElementById('game-canvas');
     this.radarCanvas = document.getElementById('radar-canvas');
     this.radarCtx = this.radarCanvas ? this.radarCanvas.getContext('2d') : null;
@@ -19,6 +19,8 @@ export class EarthArenaGame {
     this.crosshair = document.getElementById('crosshair');
     this.hitMarker = document.getElementById('ch-hit');
     this.killFeed = document.getElementById('kill-feed');
+    this.lockHint = document.getElementById('pointer-lock-hint');
+    this.adsOverlay = document.getElementById('ads-scope-fx');
 
     this.renderer = null;
     this.composer = null;
@@ -31,13 +33,20 @@ export class EarthArenaGame {
 
     this.keys = new Set();
     this.mouseDown = false;
+    this.adsDown = false;
+    this.adsAlpha = 0;
+    this.pointerLocked = false;
     this.mouseNDC = new THREE.Vector2(0, 0);
     this.raycaster = new THREE.Raycaster();
     this.aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.0);
     this.aimPoint = new THREE.Vector3(0, 1, -5);
 
     this.camDist = 19;
+    this.camYaw = 0;
+    this.camPitch = -0.06;
     this.camShake = 0;
+    this.fpViewmodel = null;
+    this.tracers = [];
 
     this.softTex = null;
     this.poolTex = null;
@@ -57,10 +66,11 @@ export class EarthArenaGame {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.18;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.2, 260);
+    this.camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.12, 280);
+    this.camera.rotation.order = 'YXZ';
 
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(this.scene, this.camera);
@@ -94,58 +104,103 @@ export class EarthArenaGame {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (!this.running) return;
+      if (!this.running || this.paused) return;
       const code = e.code;
       this.keys.add(code);
+      const kb = this.keybinds || normalizeKeybinds();
 
-      if (code === 'Digit1') this.selectWeapon(0);
-      else if (code === 'Digit2') this.selectWeapon(1);
-      else if (code === 'Digit3') this.selectWeapon(2);
-      else if (code === 'Digit4') this.selectWeapon(3);
-      else if (code === 'Digit5') this.selectWeapon(4);
-      else if (code === 'Space' || code === 'ShiftLeft') {
-        if (!this.paused) this.tryDash();
-      } else if (code === 'KeyQ') {
-        if (!this.paused) this.tryHeal();
-      } else if (code === 'KeyR') {
-        if (!this.paused) this.tryUltimate();
-      } else if (code === 'KeyB') {
-        this.callbacks.onOpenArmory?.();
-      } else if (code === 'KeyC') {
-        this.callbacks.onPraise?.('manual', { force: true });
-      }
+      if (code === kb.weapon1) this.selectWeapon(0);
+      else if (code === kb.weapon2) this.selectWeapon(1);
+      else if (code === kb.weapon3) this.selectWeapon(2);
+      else if (code === kb.weapon4) this.selectWeapon(3);
+      else if (code === kb.weapon5) this.selectWeapon(4);
+      else if (code === kb.weapon6) this.selectWeapon(5);
+      else if (code === kb.weapon7) this.selectWeapon(6);
+      else if (code === kb.jump) this.tryJump();
+      else if (code === kb.dash) this.tryDash();
+      else if (code === kb.heal) this.tryHeal();
+      else if (code === kb.ult) this.tryUltimate();
+      else if (code === kb.quickFlask) this.fireWeapon(1, true);
+      else if (code === kb.cameraToggle) this.cycleCameraMode();
+      else if (code === kb.armory) this.callbacks.onOpenArmory?.();
+      else if (code === kb.settings) this.callbacks.onOpenSettings?.();
+      else if (code === kb.cheer) this.callbacks.onPraise?.('manual', { force: true });
     });
 
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
     });
 
-    this.canvas.addEventListener('mousemove', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      this.mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      this.mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      if (this.crosshair) {
-        this.crosshair.style.left = `${e.clientX}px`;
-        this.crosshair.style.top = `${e.clientY}px`;
+    document.addEventListener('pointerlockchange', () => {
+      this.pointerLocked = document.pointerLockElement === this.canvas;
+      this.syncCameraUi();
+    });
+
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.mouseDown = false;
+      this.adsDown = false;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.running || this.paused) return;
+      const mode = this.hudCfg?.cameraMode || 'tps';
+      if (mode !== 'arcade' && this.pointerLocked) {
+        const sens = (this.hudCfg?.mouseSensitivity || 1.0) * (this.adsDown ? 0.62 : 1.0);
+        this.camYaw -= (e.movementX || 0) * 0.0023 * sens;
+        this.camPitch = Math.max(-0.78, Math.min(0.68, this.camPitch - (e.movementY || 0) * 0.0019 * sens));
+        return;
+      }
+      if (mode === 'arcade') {
+        const rect = this.canvas.getBoundingClientRect();
+        this.mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        this.mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        if (this.crosshair) {
+          this.crosshair.style.left = `${e.clientX}px`;
+          this.crosshair.style.top = `${e.clientY}px`;
+        }
       }
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
       if (!this.running || this.paused) return;
       sound.ensureCtx();
-      if (e.button === 0) this.mouseDown = true;
-      else if (e.button === 2) this.fireWeapon(1, true); // Quick Blight Flask on Right Click
+      const mode = this.hudCfg?.cameraMode || 'tps';
+      if (mode !== 'arcade' && !this.pointerLocked && this.canvas.requestPointerLock) {
+        try {
+          const p = this.canvas.requestPointerLock();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch {
+          // Ignore pointer lock rejection in automated/headless runs
+        }
+      }
+      if (e.button === 0) {
+        this.mouseDown = true;
+      } else if (e.button === 2) {
+        if (mode === 'arcade') {
+          this.fireWeapon(1, true);
+        } else {
+          this.adsDown = true;
+        }
+      }
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouseDown = false;
+      if (e.button === 2) this.adsDown = false;
     });
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     this.canvas.addEventListener('wheel', (e) => {
-      if (!this.running) return;
-      this.camDist = Math.max(12, Math.min(28, this.camDist + Math.sign(e.deltaY) * 1.4));
+      if (!this.running || this.paused) return;
+      if (this.hudCfg?.wheelSwitchesGun && this.hero) {
+        const dir = Math.sign(e.deltaY);
+        const nextIdx = (this.hero.activeWeapon + dir + WEAPONS.length) % WEAPONS.length;
+        this.selectWeapon(nextIdx);
+      } else {
+        this.camDist = Math.max(12, Math.min(28, this.camDist + Math.sign(e.deltaY) * 1.4));
+      }
     }, { passive: true });
   }
 
@@ -157,7 +212,10 @@ export class EarthArenaGame {
     this.user = userProfile;
     this.stats = userProfile.stats;
 
-    // Clear previous scene
+    // Clear previous scene & GPU mirror targets
+    this.env?.dispose?.();
+    this.mirrorScreenTimer = 0;
+    this.mirrorCubeTimer = 0;
     while (this.scene.children.length > 0) {
       this.scene.remove(this.scene.children[0]);
     }
@@ -167,14 +225,15 @@ export class EarthArenaGame {
     this.scene.background = new THREE.Color(sector.theme.skyTop);
     this.scene.fog = new THREE.FogExp2(sector.theme.skyFog, 0.011);
 
-    // Rich Lighting
-    this.scene.add(new THREE.HemisphereLight(sector.theme.sunColor, 0x0b1624, 1.05));
-    const sun = new THREE.DirectionalLight(sector.theme.sunColor, 2.15);
-    sun.position.set(18, 32, 16);
+    // Rich Tactical Sunlight & Sky Bounce Lighting
+    this.scene.add(new THREE.HemisphereLight(sector.theme.sunColor, 0x0b1624, 1.15));
+    const sun = new THREE.DirectionalLight(sector.theme.sunColor, 2.35);
+    sun.position.set(18, 34, 16);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0005;
     sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 90;
+    sun.shadow.camera.far = 95;
     const d = 38;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
@@ -182,28 +241,54 @@ export class EarthArenaGame {
     sun.shadow.camera.bottom = -d;
     this.scene.add(sun);
 
-    const rimLight = new THREE.DirectionalLight(sector.theme.crystalColor, 1.1);
+    const rimLight = new THREE.DirectionalLight(sector.theme.crystalColor, 1.15);
     rimLight.position.set(-20, 12, -24);
     this.scene.add(rimLight);
+    if (sector.theme.crystalSecondary) {
+      const rimLight2 = new THREE.DirectionalLight(sector.theme.crystalSecondary, 1.05);
+      rimLight2.position.set(22, 14, 22);
+      this.scene.add(rimLight2);
+    }
 
     // Build Arena
     this.env = buildArenaEnvironment(this.scene, sector);
 
-    // Build Hero
-    this.heroModel = buildHeroModel();
+    // Build Hero + First-Person Weapon Viewmodel attached to Camera
+    this.activeCharacterId = this.stats.characterId || 'plague';
+    this.heroModel = buildHeroModel(this.activeCharacterId);
     this.scene.add(this.heroModel.root);
+
+    this.camera.clear();
+    this.fpViewmodel = buildFirstPersonViewmodel();
+    this.camera.add(this.fpViewmodel.root);
+    this.scene.add(this.camera);
+
+    const mods = computePartModifiers(this.stats);
+    const hudCfg = normalizeHudSettings(this.stats?.hudSettings);
+    this.partMods = mods;
+    this.hudCfg = hudCfg;
+    this.keybinds = normalizeKeybinds(this.stats?.keybinds);
+
+    this.camYaw = 0;
+    this.camPitch = -0.06;
+    this.adsDown = false;
+    this.adsAlpha = 0;
 
     this.hero = {
       x: 0,
+      y: 0,
       z: 6,
       vx: 0,
+      vy: 0,
       vz: 0,
-      hp: 100,
-      maxHp: 100,
-      shield: 60,
-      maxShield: 60,
+      grounded: true,
+      crouchAlpha: 0,
+      hp: 100 + mods.maxHpBonus,
+      maxHp: 100 + mods.maxHpBonus,
+      shield: 60 + mods.maxShieldBonus,
+      maxShield: 60 + mods.maxShieldBonus,
       shieldDelay: 0,
-      speed: 10.6,
+      speed: 10.6 * mods.speedMult,
       dashCharge: 100,
       dashTimer: 0,
       invuln: 0,
@@ -216,6 +301,11 @@ export class EarthArenaGame {
       recoil: 0,
     };
     this.heroModel.setWeapon(0, WEAPONS[0].hex);
+    this.heroModel.setGunParts(mods.equipped);
+    this.heroModel.overheadBar.visible = Boolean(hudCfg.overheadHpBar);
+    this.fpViewmodel.setWeapon(0, WEAPONS[0].hex);
+    this.fpViewmodel.setGunParts(mods.equipped);
+    this.syncCameraUi();
 
     // Hero local light
     this.heroLight = new THREE.PointLight(0x20f5a6, 2.0, 11);
@@ -234,6 +324,7 @@ export class EarthArenaGame {
     this.particles = [];
     this.pickups = [];
     this.orbitalBeams = [];
+    this.tracers = [];
 
     // Run session counters
     this.score = 0;
@@ -241,7 +332,9 @@ export class EarthArenaGame {
     this.combo = 0;
     this.comboTimer = 0;
     this.runKills = 0;
+    this.runHeadshots = 0;
     this.runPoisonKills = 0;
+    this.matchStartedAt = performance.now();
     this.firstPoisonPraised = false;
     this.streak5Praised = false;
     this.streak12Praised = false;
@@ -253,9 +346,10 @@ export class EarthArenaGame {
 
     this.running = true;
     this.paused = false;
+    this.syncCameraUi();
     this.lastTime = performance.now();
     this.callbacks.onPraise?.('drop', { force: true, duration: 4200 });
-    this.pushKillFeed(`Deployed to ${sector.name}`, '#20f5a6');
+    this.pushKillFeed(`Deployed to ${sector.name}`, sector.theme.floorAccent || '#20f5a6');
     this.emitHud();
     this.loop(this.lastTime);
   }
@@ -263,7 +357,13 @@ export class EarthArenaGame {
   stop() {
     this.running = false;
     this.mouseDown = false;
+    this.adsDown = false;
     this.keys.clear();
+    if (document.pointerLockElement === this.canvas && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+    if (this.lockHint) this.lockHint.classList.add('hidden');
+    if (this.adsOverlay) this.adsOverlay.classList.remove('active');
     if (this.animFrameId) {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
@@ -272,7 +372,50 @@ export class EarthArenaGame {
 
   setPaused(val) {
     this.paused = val;
-    if (!val) this.lastTime = performance.now();
+    if (val) {
+      this.mouseDown = false;
+      this.adsDown = false;
+      this.keys.clear();
+      if (document.pointerLockElement === this.canvas && document.exitPointerLock) {
+        document.exitPointerLock();
+      }
+    } else {
+      this.lastTime = performance.now();
+    }
+    this.syncCameraUi();
+  }
+
+  cycleCameraMode() {
+    const order = ['tps', 'fps', 'arcade'];
+    const cur = this.hudCfg?.cameraMode || 'tps';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    if (this.stats?.hudSettings) {
+      this.stats.hudSettings.cameraMode = next;
+    }
+    this.hudCfg = normalizeHudSettings({ ...(this.hudCfg || {}), cameraMode: next });
+    if (next === 'arcade' && document.pointerLockElement === this.canvas && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+    sound.playClick();
+    this.syncCameraUi();
+    this.callbacks.onCameraModeChange?.(next);
+  }
+
+  syncCameraUi() {
+    const mode = this.hudCfg?.cameraMode || 'tps';
+    if (this.heroModel) this.heroModel.root.visible = mode !== 'fps';
+    if (this.fpViewmodel) this.fpViewmodel.root.visible = mode === 'fps';
+    if (this.crosshair) {
+      this.crosshair.classList.toggle('shooter-locked', mode !== 'arcade');
+      if (mode !== 'arcade') {
+        this.crosshair.style.left = '50%';
+        this.crosshair.style.top = '50%';
+      }
+    }
+    if (this.lockHint) {
+      const showHint = this.running && !this.paused && mode !== 'arcade' && !this.pointerLocked;
+      this.lockHint.classList.toggle('hidden', !showHint);
+    }
   }
 
   selectWeapon(index) {
@@ -280,9 +423,56 @@ export class EarthArenaGame {
     this.hero.activeWeapon = index;
     const w = WEAPONS[index];
     this.heroModel.setWeapon(index, w.hex);
+    this.fpViewmodel?.setWeapon(index, w.hex);
     this.heroLight.color.setHex(w.hex);
     sound.playClick();
     this.emitHud();
+  }
+
+  refreshEquipment() {
+    if (!this.hero || !this.heroModel || !this.stats) return;
+    const desiredChar = this.stats.characterId || 'plague';
+    if (desiredChar !== this.activeCharacterId && this.scene) {
+      this.scene.remove(this.heroModel.root);
+      this.activeCharacterId = desiredChar;
+      this.heroModel = buildHeroModel(desiredChar);
+      this.heroModel.root.position.set(this.hero.x, this.hero.y || 0, this.hero.z);
+      this.heroModel.root.add(this.heroLight);
+      this.heroModel.setWeapon(this.hero.activeWeapon, WEAPONS[this.hero.activeWeapon].hex);
+      this.scene.add(this.heroModel.root);
+    }
+    const mods = computePartModifiers(this.stats);
+    const hudCfg = normalizeHudSettings(this.stats?.hudSettings);
+    const prevMaxHp = this.hero.maxHp;
+    const prevMaxShield = this.hero.maxShield;
+    this.partMods = mods;
+    this.hudCfg = hudCfg;
+    this.keybinds = normalizeKeybinds(this.stats?.keybinds);
+    this.hero.maxHp = 100 + mods.maxHpBonus;
+    this.hero.maxShield = 60 + mods.maxShieldBonus;
+    if (this.hero.maxHp > prevMaxHp) {
+      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + (this.hero.maxHp - prevMaxHp));
+    } else {
+      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp);
+    }
+    if (this.hero.maxShield > prevMaxShield) {
+      this.hero.shield = Math.min(this.hero.maxShield, this.hero.shield + (this.hero.maxShield - prevMaxShield));
+    } else {
+      this.hero.shield = Math.min(this.hero.maxShield, this.hero.shield);
+    }
+    this.hero.speed = 10.6 * mods.speedMult;
+    this.heroModel.setGunParts(mods.equipped);
+    this.fpViewmodel?.setGunParts(mods.equipped);
+    this.heroModel.overheadBar.visible = Boolean(hudCfg.overheadHpBar);
+    this.syncCameraUi();
+    this.emitHud();
+  }
+
+  tryJump() {
+    if (!this.hero || !this.hero.grounded) return;
+    this.hero.vy = 9.4;
+    this.hero.grounded = false;
+    sound.playJump();
   }
 
   getWeaponMult(key) {
@@ -422,19 +612,46 @@ export class EarthArenaGame {
     if (!isQuickFlask && this.hero.fireCd > 0) return;
 
     const w = WEAPONS[weaponIdx];
-    const mult = this.getWeaponMult(w.key);
+    const mods = this.partMods || computePartModifiers(this.stats);
+    const mult = this.getWeaponMult(w.key) * mods.dmgMult;
+    const poisonMult = this.getWeaponMult(w.key) * mods.poisonMult;
+    const isCrit = Math.random() < mods.critChance;
+    const dmgFinalMult = isCrit ? mult * 1.55 : mult;
+    const projSpeedMult = mods.equipped.barrel !== 'std' ? 1.18 : 1.0;
+    const dmgType = isCrit ? 'crit' : 'poison';
     const dirX = this.aimPoint.x - this.hero.x;
+    const muzzleY = (this.hero.y || 0) + (this.hudCfg?.cameraMode === 'fps' ? 1.52 : 1.28) - (this.hero.crouchAlpha || 0) * 0.36;
+    const dirY = (this.hudCfg?.cameraMode === 'arcade') ? 0 : (this.aimPoint.y - muzzleY);
     const dirZ = this.aimPoint.z - this.hero.z;
+    const len3 = Math.hypot(dirX, dirY, dirZ) || 1;
     const len = Math.hypot(dirX, dirZ) || 1;
-    const nx = dirX / len;
-    const nz = dirZ / len;
+    const nx = dirX / len3;
+    const ny = dirY / len3;
+    const nz = dirZ / len3;
+    const flatX = dirX / len;
+    const flatZ = dirZ / len;
+
+    // Tactical shooter spread (tightened by Crouch & ADS zoom!)
+    const spreadBase = (weaponIdx === 6 ? 0.002 : weaponIdx === 5 ? 0.035 : 0.014);
+    const spreadScale = (1 - (this.adsAlpha || 0) * 0.58) * (1 - (this.hero.crouchAlpha || 0) * 0.38);
+    const spread = (this.hudCfg?.cameraMode === 'arcade') ? 0 : spreadBase * spreadScale;
+    const sx = nx + (Math.random() - 0.5) * spread;
+    const sy = ny + (Math.random() - 0.5) * spread;
+    const sz = nz + (Math.random() - 0.5) * spread;
+    const sLen = Math.hypot(sx, sy, sz) || 1;
+    const dx = sx / sLen;
+    const dy = sy / sLen;
+    const dz = sz / sLen;
 
     if (isQuickFlask) {
-      this.hero.flaskQuickCd = 1.6;
+      this.hero.flaskQuickCd = 1.6 / mods.fireRateMult;
     } else {
-      this.hero.fireCd = w.cooldown;
+      this.hero.fireCd = w.cooldown / mods.fireRateMult;
     }
     this.hero.recoil = 0.25;
+    if (this.fpViewmodel?.muzzleLight) {
+      this.fpViewmodel.muzzleLight.intensity = 4.2;
+    }
     if (this.crosshair) {
       this.crosshair.classList.add('firing');
       setTimeout(() => this.crosshair?.classList.remove('firing'), 80);
@@ -442,8 +659,11 @@ export class EarthArenaGame {
 
     sound.playWeapon(weaponIdx);
 
-    const muzzleX = this.hero.x + nx * 0.9;
-    const muzzleZ = this.hero.z + nz * 0.9;
+    const muzzleX = this.hero.x + flatX * 0.92;
+    const muzzleZ = this.hero.z + flatZ * 0.92;
+    if (weaponIdx !== 1 && weaponIdx !== 4) {
+      this.spawnBurst(muzzleX, muzzleY, muzzleZ, w.hex, 3, 2.2);
+    }
 
     if (weaponIdx === 0) {
       // Venom Fang Dart
@@ -452,22 +672,28 @@ export class EarthArenaGame {
         new THREE.MeshStandardMaterial({ color: 0x20f5a6, emissive: 0x20f5a6, emissiveIntensity: 3.0 })
       );
       mesh.rotation.x = Math.PI / 2;
-      mesh.rotation.z = -Math.atan2(nx, nz);
-      mesh.position.set(muzzleX, 1.25, muzzleZ);
+      mesh.rotation.z = -Math.atan2(dx, dz);
+      mesh.position.set(muzzleX, muzzleY, muzzleZ);
       this.scene.add(mesh);
+      this.spawnTracerLine(
+        new THREE.Vector3(muzzleX, muzzleY, muzzleZ),
+        new THREE.Vector3(muzzleX + dx * 18, muzzleY + dy * 18, muzzleZ + dz * 18),
+        0x20f5a6
+      );
       this.projectiles.push({
         kind: 'dart',
         mesh,
         x: muzzleX,
-        y: 1.25,
+        y: muzzleY,
         z: muzzleZ,
-        vx: nx * 36,
-        vy: 0,
-        vz: nz * 36,
+        vx: dx * 42 * projSpeedMult,
+        vy: dy * 42 * projSpeedMult,
+        vz: dz * 42 * projSpeedMult,
         life: 1.4,
-        dmg: Math.round(w.baseDamage * mult),
-        poisonStacks: w.poisonStacks,
-        poisonDps: Math.round(w.poisonDps * mult),
+        dmg: Math.round(w.baseDamage * dmgFinalMult),
+        poisonStacks: w.poisonStacks + mods.extraStacks,
+        poisonDps: Math.round(w.poisonDps * poisonMult),
+        dmgType,
         color: 0x20f5a6,
       });
     } else if (weaponIdx === 1) {
@@ -476,51 +702,57 @@ export class EarthArenaGame {
         new THREE.SphereGeometry(0.32, 10, 10),
         new THREE.MeshStandardMaterial({ color: 0x9eff3b, emissive: 0x76ff03, emissiveIntensity: 2.8 })
       );
-      mesh.position.set(muzzleX, 1.4, muzzleZ);
+      mesh.position.set(muzzleX, muzzleY + 0.12, muzzleZ);
       this.scene.add(mesh);
 
-      const targetDist = Math.min(20, Math.max(4, len));
+      const targetDist = Math.min(22, Math.max(5, len));
       const flightTime = 0.48;
       const g = 28;
       this.projectiles.push({
         kind: 'flask',
         mesh,
         x: muzzleX,
-        y: 1.4,
+        y: muzzleY + 0.12,
         z: muzzleZ,
-        vx: (nx * targetDist) / flightTime,
-        vy: (0.5 * g * flightTime) - (1.4 / flightTime),
-        vz: (nz * targetDist) / flightTime,
+        vx: (flatX * targetDist) / flightTime,
+        vy: (0.5 * g * flightTime) - ((muzzleY + 0.12) / flightTime) + dy * 8,
+        vz: (flatZ * targetDist) / flightTime,
         gravity: g,
         life: 1.6,
-        dmg: Math.round(w.baseDamage * mult),
-        poisonStacks: w.poisonStacks,
-        poisonDps: Math.round(w.poisonDps * mult),
+        dmg: Math.round(w.baseDamage * dmgFinalMult),
+        poisonStacks: w.poisonStacks + mods.extraStacks,
+        poisonDps: Math.round(w.poisonDps * poisonMult),
         radius: 4.0 + (this.stats.faction === 'plague' ? 0.8 : 0),
         color: 0x9eff3b,
       });
     } else if (weaponIdx === 2) {
       // Contagion Chaining Beam
-      this.fireContagionBeam(muzzleX, muzzleZ, nx, nz, Math.round(w.baseDamage * mult), Math.round(w.poisonDps * mult));
+      this.fireContagionBeam(muzzleX, muzzleY, muzzleZ, dx, dy, dz, Math.round(w.baseDamage * dmgFinalMult), Math.round(w.poisonDps * poisonMult), 1 + mods.extraStacks);
     } else if (weaponIdx === 3) {
       // Solar Igniter Cannonball (triggers TOXIC IGNITION on poisoned enemies!)
       const mesh = new THREE.Mesh(
         new THREE.SphereGeometry(0.36, 12, 12),
         new THREE.MeshStandardMaterial({ color: 0xffcb47, emissive: 0xff9800, emissiveIntensity: 3.4 })
       );
-      mesh.position.set(muzzleX, 1.25, muzzleZ);
+      mesh.position.set(muzzleX, muzzleY, muzzleZ);
       this.scene.add(mesh);
+      this.spawnTracerLine(
+        new THREE.Vector3(muzzleX, muzzleY, muzzleZ),
+        new THREE.Vector3(muzzleX + dx * 16, muzzleY + dy * 16, muzzleZ + dz * 16),
+        0xffcb47
+      );
       this.projectiles.push({
         kind: 'solar',
         mesh,
         x: muzzleX,
-        y: 1.25,
+        y: muzzleY,
         z: muzzleZ,
-        vx: nx * 27,
-        vy: 0,
-        vz: nz * 27,
+        vx: dx * 30 * projSpeedMult,
+        vy: dy * 30 * projSpeedMult,
+        vz: dz * 30 * projSpeedMult,
         life: 1.5,
-        dmg: Math.round(w.baseDamage * mult),
+        dmg: Math.round(w.baseDamage * dmgFinalMult),
+        dmgType: isCrit ? 'crit' : 'normal',
         color: 0xffcb47,
       });
       this.camShake = Math.max(this.camShake, 0.14);
@@ -531,51 +763,134 @@ export class EarthArenaGame {
         new THREE.MeshStandardMaterial({ color: 0x2dd4ff, emissive: 0x20f5a6, emissiveIntensity: 2.8 })
       );
       mesh.rotation.x = Math.PI / 2;
-      mesh.rotation.z = Math.atan2(nx, nz) - Math.PI * 0.92;
-      mesh.position.set(muzzleX, 1.15, muzzleZ);
+      mesh.rotation.z = Math.atan2(flatX, flatZ) - Math.PI * 0.92;
+      mesh.position.set(muzzleX, Math.max(1.0, muzzleY - 0.1), muzzleZ);
       this.scene.add(mesh);
       this.projectiles.push({
         kind: 'crescent',
         mesh,
         x: muzzleX,
-        y: 1.15,
+        y: Math.max(1.0, muzzleY - 0.1),
         z: muzzleZ,
-        vx: nx * 24,
-        vy: 0,
-        vz: nz * 24,
+        vx: flatX * 24,
+        vy: dy * 12,
+        vz: flatZ * 24,
         life: 0.65,
-        dmg: Math.round(w.baseDamage * mult),
-        poisonStacks: w.poisonStacks,
-        poisonDps: Math.round(w.poisonDps * mult),
+        dmg: Math.round(w.baseDamage * dmgFinalMult),
+        poisonStacks: w.poisonStacks + mods.extraStacks,
+        poisonDps: Math.round(w.poisonDps * poisonMult),
         hitSet: new Set(),
         color: 0x2dd4ff,
       });
+    } else if (weaponIdx === 5) {
+      // Viper Scattergun: 5-pellet toxic spread burst
+      const baseAngle = Math.atan2(flatX, flatZ);
+      for (let pIdx = -2; pIdx <= 2; pIdx++) {
+        const ang = baseAngle + pIdx * (0.095 - (this.adsAlpha || 0) * 0.035);
+        const px = Math.sin(ang);
+        const pz = Math.cos(ang);
+        const py = dy + (Math.random() - 0.5) * 0.05;
+        const pLen = Math.hypot(px, py, pz) || 1;
+        const mesh = new THREE.Mesh(
+          new THREE.SphereGeometry(0.14, 8, 8),
+          new THREE.MeshStandardMaterial({ color: 0xfb7185, emissive: 0xe11d48, emissiveIntensity: 2.8 })
+        );
+        mesh.position.set(muzzleX, muzzleY, muzzleZ);
+        this.scene.add(mesh);
+        this.projectiles.push({
+          kind: 'dart',
+          mesh,
+          x: muzzleX,
+          y: muzzleY,
+          z: muzzleZ,
+          vx: (px / pLen) * 35 * projSpeedMult,
+          vy: (py / pLen) * 35 * projSpeedMult,
+          vz: (pz / pLen) * 35 * projSpeedMult,
+          life: 0.45,
+          dmg: Math.round(w.baseDamage * dmgFinalMult),
+          poisonStacks: w.poisonStacks + mods.extraStacks,
+          poisonDps: Math.round(w.poisonDps * poisonMult),
+          dmgType,
+          color: 0xfb7185,
+        });
+      }
+      this.camShake = Math.max(this.camShake, 0.12);
+    } else if (weaponIdx === 6) {
+      // Cryo Railgun: high-speed piercing frost bolt
+      const mesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.1, 1.35, 8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 3.4 })
+      );
+      mesh.rotation.x = Math.PI / 2;
+      mesh.rotation.z = -Math.atan2(dx, dz);
+      mesh.position.set(muzzleX, muzzleY, muzzleZ);
+      this.scene.add(mesh);
+      this.spawnTracerLine(
+        new THREE.Vector3(muzzleX, muzzleY, muzzleZ),
+        new THREE.Vector3(muzzleX + dx * 34, muzzleY + dy * 34, muzzleZ + dz * 34),
+        0x38bdf8
+      );
+      this.projectiles.push({
+        kind: 'rail',
+        mesh,
+        x: muzzleX,
+        y: muzzleY,
+        z: muzzleZ,
+        vx: dx * 56 * projSpeedMult,
+        vy: dy * 56 * projSpeedMult,
+        vz: dz * 56 * projSpeedMult,
+        life: 0.9,
+        dmg: Math.round(w.baseDamage * dmgFinalMult),
+        poisonStacks: w.poisonStacks + mods.extraStacks,
+        poisonDps: Math.round(w.poisonDps * poisonMult),
+        hitSet: new Set(),
+        dmgType: 'crit',
+        color: 0x38bdf8,
+      });
+      this.camShake = Math.max(this.camShake, 0.16);
     }
   }
 
-  fireContagionBeam(mx, mz, nx, nz, dmg, poisonDps) {
-    // Find best enemy near aim ray within 22m
+  spawnTracerLine(a, b, color) {
+    const dist = a.distanceTo(b);
+    if (dist < 0.2) return;
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, dist, 5),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55 })
+    );
+    mesh.position.copy(a).add(b).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    this.scene.add(mesh);
+    this.tracers.push({ mesh, life: 0.085 });
+  }
+
+  fireContagionBeam(mx, my, mz, nx, ny, nz, dmg, poisonDps, stacks = 1) {
+    // Find best enemy near 3D aim ray within 24m
     let primary = null;
     let bestScore = Infinity;
     for (const en of this.enemies) {
       const dx = en.x - mx;
+      const dy = (en.parts.height * 0.6) - my;
       const dz = en.z - mz;
-      const proj = dx * nx + dz * nz;
-      if (proj < 0 || proj > 22) continue;
-      const perp = Math.abs(dx * -nz + dz * nx);
+      const proj = dx * nx + dy * ny + dz * nz;
+      if (proj < 0 || proj > 24) continue;
+      const px = mx + nx * proj;
+      const py = my + ny * proj;
+      const pz = mz + nz * proj;
+      const perp = Math.hypot(en.x - px, (en.parts.height * 0.6) - py, en.z - pz);
       if (perp < 3.4 && perp + proj * 0.12 < bestScore) {
         bestScore = perp + proj * 0.12;
         primary = en;
       }
     }
 
-    const chainPts = [new THREE.Vector3(mx, 1.28, mz)];
+    const chainPts = [new THREE.Vector3(mx, my, mz)];
     if (!primary) {
-      chainPts.push(new THREE.Vector3(mx + nx * 16, 1.15, mz + nz * 16));
+      chainPts.push(new THREE.Vector3(mx + nx * 18, my + ny * 18, mz + nz * 18));
     } else {
       const hitList = [primary];
-      chainPts.push(new THREE.Vector3(primary.x, 1.2, primary.z));
-      this.damageEnemy(primary, dmg, { poisonStacks: 1, poisonDps, type: 'crit' });
+      chainPts.push(new THREE.Vector3(primary.x, primary.parts.height * 0.65, primary.z));
+      this.damageEnemy(primary, dmg, { poisonStacks: stacks, poisonDps, type: 'crit' });
 
       // Chain to up to 2 nearby enemies
       let prev = primary;
@@ -589,8 +904,8 @@ export class EarthArenaGame {
         }
         if (!nextEn) break;
         hitList.push(nextEn);
-        chainPts.push(new THREE.Vector3(nextEn.x, 1.2, nextEn.z));
-        this.damageEnemy(nextEn, Math.round(dmg * 0.85), { poisonStacks: 1, poisonDps, type: 'poison' });
+        chainPts.push(new THREE.Vector3(nextEn.x, nextEn.parts.height * 0.65, nextEn.z));
+        this.damageEnemy(nextEn, Math.round(dmg * 0.85), { poisonStacks: stacks, poisonDps, type: 'poison' });
         prev = nextEn;
       }
     }
@@ -645,7 +960,8 @@ export class EarthArenaGame {
     if (!en || en.hp <= 0) return;
 
     const armorBreakMult = en.acidArmorBreak > 0 ? 1.35 : 1.0;
-    const finalDmg = Math.round(amount * armorBreakMult);
+    const hsMult = opts.headshot ? 1.8 : 1.0;
+    const finalDmg = Math.round(amount * armorBreakMult * hsMult);
     en.hp -= finalDmg;
     en.hitFlash = 0.12;
 
@@ -660,16 +976,22 @@ export class EarthArenaGame {
       setTimeout(() => this.hitMarker?.classList.remove('flash'), 95);
     }
 
-    if (opts.type !== 'poison' || Math.random() < 0.5) {
+    if (opts.headshot) {
+      this.runHeadshots += 1;
+      this.stats.headshots = (this.stats.headshots || 0) + 1;
+      sound.playHeadshot();
+      this.spawnFloatingText(en.x, en.parts.height + 0.55, en.z, `☠ HEADSHOT -${finalDmg}`, 'combo');
+    } else if (opts.type !== 'poison' || Math.random() < 0.5) {
       this.spawnFloatingText(en.x, en.parts.height + 0.3, en.z, `-${finalDmg}`, opts.type || 'normal');
     }
 
     // Charge Ultimate slightly on damage
-    this.hero.ultCharge = Math.min(100, this.hero.ultCharge + (opts.type === 'combo' ? 5 : 1.5));
+    const ultBonus = this.partMods?.ultBonus || 1;
+    this.hero.ultCharge = Math.min(100, this.hero.ultCharge + (opts.headshot ? 4.5 : opts.type === 'combo' ? 5 : 1.5) * ultBonus);
 
     if (en.hp <= 0) {
       this.onEnemyKilled(en, en.poisonStacks > 0 || opts.type === 'poison');
-    } else if (opts.type !== 'poison') {
+    } else if (opts.type !== 'poison' && !opts.headshot) {
       sound.playHit();
     }
   }
@@ -841,35 +1163,118 @@ export class EarthArenaGame {
   }
 
   update(dt, tSec) {
-    // Rotate horizon Earth
+    // Rotate horizon Earth & radar dishes on surrounding buildings
     if (this.env?.horizonEarth) {
       this.env.horizonEarth.rotation.y += dt * 0.06;
       this.env.orbitalRing.rotation.z += dt * 0.14;
     }
+    if (this.env?.animatedProps) {
+      for (const prop of this.env.animatedProps) {
+        if (prop.mode === 'swing') {
+          prop.mesh.rotation.z = (prop.baseZ ?? -0.14) + Math.sin(tSec * (prop.speed || 1.9)) * 0.085;
+          prop.mesh.rotation.x = Math.cos(tSec * 1.4) * 0.025;
+        } else if (prop.mode === 'sway') {
+          prop.mesh.rotation.z = Math.sin(tSec * 1.4 + (prop.phase || 0)) * 0.045;
+          prop.mesh.rotation.x = Math.cos(tSec * 1.1 + (prop.phase || 0)) * 0.03;
+        } else if (prop.mode === 'hover') {
+          prop.mesh.position.y = (prop.baseY ?? prop.mesh.position.y) + Math.sin(tSec * (prop.speed || 1.1) + (prop.phase || 0)) * (prop.amp || 0.7);
+          prop.mesh.rotation.y += dt * (prop.rotSpeed || 0.55);
+        } else if (prop.mode === 'shuttle') {
+          const offset = Math.sin(tSec * (prop.speed || 0.55) + (prop.phase || 0)) * (prop.range || 12);
+          prop.mesh.position[prop.axis || 'z'] = offset;
+        } else {
+          prop.mesh.rotation.y += dt * (prop.speed || 0.8);
+        }
+      }
+    }
 
-    // Raycast mouse aim onto ground plane
-    this.raycaster.setFromCamera(this.mouseNDC, this.camera);
-    this.raycaster.ray.intersectPlane(this.aimPlane, this.aimPoint);
+    // Update live Tokyo building window screens & CubeCamera mirror reflections
+    if (this.env?.mirrorScreens?.length) {
+      this.mirrorScreenTimer -= dt;
+      if (this.mirrorScreenTimer <= 0) {
+        this.mirrorScreenTimer = 0.06;
+        const telemetry = {
+          arenaRadius: this.env.arenaRadius,
+          heroX: this.hero?.x || 0,
+          heroZ: this.hero?.z || 0,
+          enemies: this.enemies,
+        };
+        for (const scr of this.env.mirrorScreens) {
+          scr.update(tSec, telemetry);
+        }
+      }
+    }
+    if (this.env?.mirrorCubeCam && this.renderer) {
+      this.mirrorCubeTimer -= dt;
+      if (this.mirrorCubeTimer <= 0) {
+        this.mirrorCubeTimer = 0.16;
+        const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+        this.renderer.shadowMap.autoUpdate = false;
+        this.env.mirrorCubeCam.update(this.renderer, this.scene);
+        this.renderer.shadowMap.autoUpdate = prevShadowAuto;
+      }
+    }
 
-    // Hero Movement
+    // Smoothly interpolate ADS zoom and camera FOV
+    const mode = this.hudCfg?.cameraMode || 'tps';
+    const isShooterCam = mode !== 'arcade';
+    this.adsAlpha += ((isShooterCam && this.adsDown ? 1 : 0) - this.adsAlpha) * Math.min(1, dt * 14);
+    if (this.adsOverlay) {
+      this.adsOverlay.classList.toggle('active', isShooterCam && this.adsAlpha > 0.35);
+    }
+    const targetFov = mode === 'fps' ? (62 - this.adsAlpha * 22) : mode === 'tps' ? (56 - this.adsAlpha * 16) : 54;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 14);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Hero Movement (camera-relative in TPS/FPS, world-relative in Arcade)
     const h = this.hero;
+    const kb = this.keybinds || normalizeKeybinds();
+    let fIn = 0, rIn = 0;
+    if (this.keys.has(kb.moveUp) || this.keys.has('ArrowUp')) fIn += 1;
+    if (this.keys.has(kb.moveDown) || this.keys.has('ArrowDown')) fIn -= 1;
+    if (this.keys.has(kb.moveLeft) || this.keys.has('ArrowLeft')) rIn -= 1;
+    if (this.keys.has(kb.moveRight) || this.keys.has('ArrowRight')) rIn += 1;
+
+    const crouching = this.keys.has(kb.crouch);
+    h.crouchAlpha += ((crouching ? 1 : 0) - h.crouchAlpha) * Math.min(1, dt * 12);
+
     let mx = 0, mz = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mz -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
+    if (isShooterCam) {
+      const fwdX = -Math.sin(this.camYaw);
+      const fwdZ = -Math.cos(this.camYaw);
+      const rightX = Math.cos(this.camYaw);
+      const rightZ = -Math.sin(this.camYaw);
+      mx = fwdX * fIn + rightX * rIn;
+      mz = fwdZ * fIn + rightZ * rIn;
+    } else {
+      mx = rIn;
+      mz = -fIn;
+    }
 
     const mLen = Math.hypot(mx, mz);
     if (mLen > 0) { mx /= mLen; mz /= mLen; }
 
-    const speedMult = h.dashTimer > 0 ? 2.85 : 1.0;
+    const speedMult = (h.dashTimer > 0 ? 2.75 : 1.0) * (1 - h.crouchAlpha * 0.38) * (1 - this.adsAlpha * 0.18);
     h.x += mx * h.speed * speedMult * dt;
     h.z += mz * h.speed * speedMult * dt;
+
+    // Vertical Jump & Gravity Physics
+    if (!h.grounded) {
+      h.vy -= 24 * dt;
+      h.y += h.vy * dt;
+      if (h.y <= 0) {
+        h.y = 0;
+        h.vy = 0;
+        h.grounded = true;
+      }
+    }
 
     // Dash trail
     if (h.dashTimer > 0) {
       h.dashTimer -= dt;
-      if (Math.random() < 0.7) this.spawnBurst(h.x, 1.0, h.z, 0x2dd4ff, 2, 1.2);
+      if (Math.random() < 0.7) this.spawnBurst(h.x, h.y + 1.0, h.z, 0x2dd4ff, 2, 1.2);
     } else {
       h.dashCharge = Math.min(100, h.dashCharge + dt * 28);
     }
@@ -879,11 +1284,14 @@ export class EarthArenaGame {
     h.fireCd = Math.max(0, h.fireCd - dt);
     h.flaskQuickCd = Math.max(0, h.flaskQuickCd - dt);
     h.recoil = Math.max(0, h.recoil - dt * 2.2);
+    if (this.fpViewmodel?.muzzleLight && this.fpViewmodel.muzzleLight.intensity > 0) {
+      this.fpViewmodel.muzzleLight.intensity = Math.max(0, this.fpViewmodel.muzzleLight.intensity - dt * 45);
+    }
 
     if (h.shieldDelay > 0) h.shieldDelay -= dt;
     else h.shield = Math.min(h.maxShield, h.shield + dt * 9);
 
-    // Arena boundary & crystal obstacle collision
+    // Arena boundary & obstacle collision
     const maxR = this.env.arenaRadius - 1.3;
     const distFromCenter = Math.hypot(h.x, h.z);
     if (distFromCenter > maxR) {
@@ -891,6 +1299,7 @@ export class EarthArenaGame {
       h.z = (h.z / distFromCenter) * maxR;
     }
     for (const ob of this.env.obstacles) {
+      if (h.y > (ob.height || 2) - 0.15) continue; // Allow jumping cleanly over low cover!
       const dx = h.x - ob.x;
       const dz = h.z - ob.z;
       const d = Math.hypot(dx, dz);
@@ -901,20 +1310,134 @@ export class EarthArenaGame {
       }
     }
 
-    // Face cursor & animate hero mesh
-    const yaw = Math.atan2(this.aimPoint.x - h.x, this.aimPoint.z - h.z);
-    this.heroModel.root.position.set(h.x, 0, h.z);
+    // Update Camera BEFORE computing aim ray so shots always hit exact crosshair point!
+    this.camShake = Math.max(0, this.camShake - dt * 1.8);
+    const sx = (Math.random() - 0.5) * this.camShake;
+    const sy = (Math.random() - 0.5) * this.camShake;
+
+    let yaw = 0;
+    if (isShooterCam) {
+      const fwdX = -Math.sin(this.camYaw);
+      const fwdZ = -Math.cos(this.camYaw);
+      const rightX = Math.cos(this.camYaw);
+      const rightZ = -Math.sin(this.camYaw);
+      const eyeH = h.y + 1.72 - h.crouchAlpha * 0.48;
+
+      if (mode === 'fps') {
+        this.camera.position.set(h.x + sx * 0.35, eyeH + sy * 0.35, h.z);
+        this.camera.rotation.set(this.camPitch + h.recoil * 0.08, this.camYaw, 0, 'YXZ');
+
+        // Animate FPS Weapon Viewmodel (ADS centering, walk bob & recoil kick)
+        if (this.fpViewmodel) {
+          const bobX = mLen > 0 && h.grounded ? Math.cos(h.walkPhase) * 0.012 * (1 - this.adsAlpha * 0.7) : 0;
+          const bobY = mLen > 0 && h.grounded ? Math.abs(Math.sin(h.walkPhase)) * 0.014 * (1 - this.adsAlpha * 0.7) : Math.sin(tSec * 2.2) * 0.003;
+          this.fpViewmodel.gunPivot.position.set(
+            0.25 * (1 - this.adsAlpha * 0.96) + bobX,
+            -0.23 + this.adsAlpha * 0.055 + bobY,
+            -0.43 + this.adsAlpha * 0.06 + h.recoil * 0.14
+          );
+          this.fpViewmodel.gunPivot.rotation.set(h.recoil * 0.22, 0, 0);
+        }
+      } else {
+        // Free Fire Style Over-the-Shoulder TPS Camera with wall collision clamping
+        const camDist = 4.6 - this.adsAlpha * 2.0;
+        const shRight = 0.88 - this.adsAlpha * 0.22;
+        const cosP = Math.cos(this.camPitch);
+        const sinP = Math.sin(this.camPitch);
+        let desiredX = h.x + rightX * shRight - fwdX * cosP * camDist;
+        let desiredY = Math.max(0.55, eyeH + 0.22 - sinP * camDist);
+        let desiredZ = h.z + rightZ * shRight - fwdZ * cosP * camDist;
+
+        // Clamp inside arena rim & outside tall buildings
+        const cDist = Math.hypot(desiredX, desiredZ);
+        if (cDist > this.env.arenaRadius - 0.8) {
+          const s = (this.env.arenaRadius - 0.8) / cDist;
+          desiredX *= s;
+          desiredZ *= s;
+        }
+        for (const ob of this.env.obstacles) {
+          if (!ob.blockShots) continue;
+          const odx = desiredX - ob.x;
+          const odz = desiredZ - ob.z;
+          const od = Math.hypot(odx, odz);
+          if (od < ob.r + 0.5 && od > 0.001) {
+            desiredX = ob.x + (odx / od) * (ob.r + 0.5);
+            desiredZ = ob.z + (odz / od) * (ob.r + 0.5);
+          }
+        }
+
+        this.camera.position.set(desiredX + sx * 0.6, desiredY + sy * 0.6, desiredZ);
+        const lookDist = 28;
+        this.camera.lookAt(
+          h.x + rightX * (shRight * 0.35) + fwdX * cosP * lookDist,
+          eyeH + sinP * lookDist,
+          h.z + rightZ * (shRight * 0.35) + fwdZ * cosP * lookDist
+        );
+      }
+
+      // Compute exact 3D crosshair target point (checking enemies & tall cover along center ray)
+      this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+      const ray = this.raycaster.ray;
+      let bestT = 46;
+      for (const en of this.enemies) {
+        const dxE = en.x - ray.origin.x;
+        const dyE = (en.parts.height * 0.62) - ray.origin.y;
+        const dzE = en.z - ray.origin.z;
+        const proj = dxE * ray.direction.x + dyE * ray.direction.y + dzE * ray.direction.z;
+        if (proj > 1.0 && proj < bestT) {
+          const px = ray.origin.x + ray.direction.x * proj;
+          const py = ray.origin.y + ray.direction.y * proj;
+          const pz = ray.origin.z + ray.direction.z * proj;
+          if (Math.hypot(en.x - px, en.z - pz) <= en.parts.radius + 0.45 && py >= -0.2 && py <= en.parts.height + 0.5) {
+            bestT = proj;
+          }
+        }
+      }
+      if (ray.direction.y < -0.01) {
+        const groundT = -ray.origin.y / ray.direction.y;
+        if (groundT > 1.5 && groundT < bestT) bestT = groundT;
+      }
+      this.aimPoint.copy(ray.origin).addScaledVector(ray.direction, bestT);
+      yaw = this.camYaw + Math.PI;
+    } else {
+      // Classic Elevated Cursor-Aim Camera
+      this.camera.position.lerp(
+        new THREE.Vector3(h.x + 1.45 + sx, this.camDist * 0.42 + sy, h.z + this.camDist * 0.85),
+        0.14
+      );
+      this.camera.lookAt(h.x + 0.35, 1.85, h.z - 5.5);
+      this.raycaster.setFromCamera(this.mouseNDC, this.camera);
+      this.raycaster.ray.intersectPlane(this.aimPlane, this.aimPoint);
+      yaw = Math.atan2(this.aimPoint.x - h.x, this.aimPoint.z - h.z);
+    }
+
+    // Animate Character Rig (supports Jump, Crouch, Walk & Aim Pitch!)
+    this.heroModel.root.position.set(h.x, h.y, h.z);
     this.heroModel.root.rotation.y = yaw;
-    this.heroModel.rightArmPivot.rotation.x = -h.recoil;
+    const pitchLift = isShooterCam ? -this.camPitch * 0.55 : 0;
+    this.heroModel.rightArmPivot.rotation.x = pitchLift - h.recoil * 0.65;
     this.heroModel.core.rotation.y = tSec * 2.5;
 
-    if (mLen > 0) {
+    if (mLen > 0 && h.grounded) {
       h.walkPhase += dt * 13;
-      this.heroModel.leftLeg.rotation.x = Math.sin(h.walkPhase) * 0.55;
-      this.heroModel.rightLeg.rotation.x = -Math.sin(h.walkPhase) * 0.55;
+      const stride = Math.sin(h.walkPhase);
+      this.heroModel.leftLeg.rotation.x = stride * 0.58;
+      this.heroModel.rightLeg.rotation.x = -stride * 0.58;
+      this.heroModel.leftKnee.rotation.x = Math.max(0, -stride) * 0.55 + h.crouchAlpha * 0.45;
+      this.heroModel.rightKnee.rotation.x = Math.max(0, stride) * 0.55 + h.crouchAlpha * 0.45;
+      this.heroModel.torsoGroup.position.y = 0.98 - h.crouchAlpha * 0.24 + Math.abs(Math.cos(h.walkPhase)) * 0.04;
+      this.heroModel.torsoGroup.rotation.x = 0.06 + h.crouchAlpha * 0.18 + (isShooterCam ? -this.camPitch * 0.25 : 0);
+      this.heroModel.updateMotion?.(tSec, true, stride);
     } else {
-      this.heroModel.leftLeg.rotation.x *= 0.85;
-      this.heroModel.rightLeg.rotation.x *= 0.85;
+      h.walkPhase = 0;
+      const jumpBend = h.grounded ? 0 : 0.45;
+      this.heroModel.leftLeg.rotation.x = this.heroModel.leftLeg.rotation.x * 0.82 - jumpBend * 0.1;
+      this.heroModel.rightLeg.rotation.x = this.heroModel.rightLeg.rotation.x * 0.82 + jumpBend * 0.15;
+      this.heroModel.leftKnee.rotation.x = h.crouchAlpha * 0.65 + jumpBend * 0.5;
+      this.heroModel.rightKnee.rotation.x = h.crouchAlpha * 0.65 + jumpBend * 0.2;
+      this.heroModel.torsoGroup.position.y = 0.98 - h.crouchAlpha * 0.24 + Math.sin(tSec * 2.8) * 0.015;
+      this.heroModel.torsoGroup.rotation.x = h.crouchAlpha * 0.18 + (isShooterCam ? -this.camPitch * 0.25 : 0);
+      this.heroModel.updateMotion?.(tSec, false, 0);
     }
 
     // Continuous firing
@@ -941,9 +1464,10 @@ export class EarthArenaGame {
     } else if (this.enemies.length === 0 && !this.wavePending) {
       this.wavePending = true;
       this.stats.credits += 75 + this.wave * 20;
+      this.stats.freeSpins = (this.stats.freeSpins || 0) + 1;
       this.callbacks.onPraise?.('waveClear', {
         priority: true,
-        bonusText: `+${75 + this.wave * 20} WAVE CLEAR CREDITS`,
+        bonusText: `+${75 + this.wave * 20} CREDITS & +1 SPIN`,
         duration: 4200,
       });
       setTimeout(() => {
@@ -982,11 +1506,22 @@ export class EarthArenaGame {
 
       p.mesh.position.set(p.x, p.y, p.z);
 
-      let remove = p.life <= 0 || Math.hypot(p.x, p.z) > this.env.arenaRadius + 2;
+      let remove = p.life <= 0 || p.y < 0.04 || Math.hypot(p.x, p.z) > this.env.arenaRadius + 2;
+      if (!remove && (p.kind === 'dart' || p.kind === 'solar' || p.kind === 'rail')) {
+        for (const ob of this.env.obstacles) {
+          if (ob.blockShots && p.y <= (ob.height || 3.4) && Math.hypot(p.x - ob.x, p.z - ob.z) <= ob.r + 0.25) {
+            this.spawnBurst(p.x, Math.max(0.4, p.y), p.z, p.color, 7, 3.6);
+            remove = true;
+            break;
+          }
+        }
+      }
       if (!remove && p.kind !== 'flask') {
         for (const en of [...this.enemies]) {
           const hitR = p.kind === 'crescent' ? 2.1 + en.parts.radius : 0.75 + en.parts.radius;
-          if (Math.hypot(en.x - p.x, en.z - p.z) <= hitR) {
+          const withinY = p.y >= -0.25 && p.y <= en.parts.height + 0.55;
+          if (withinY && Math.hypot(en.x - p.x, en.z - p.z) <= hitR) {
+            const isHeadshot = p.kind !== 'crescent' && p.y >= en.parts.height * 0.65;
             if (p.kind === 'crescent') {
               if (p.hitSet.has(en)) continue;
               p.hitSet.add(en);
@@ -996,9 +1531,14 @@ export class EarthArenaGame {
               en.x += (kDirX / kl) * 2.2;
               en.z += (kDirZ / kl) * 2.2;
               this.damageEnemy(en, p.dmg, { poisonStacks: p.poisonStacks, poisonDps: p.poisonDps, type: 'crit' });
+            } else if (p.kind === 'rail') {
+              if (p.hitSet.has(en)) continue;
+              p.hitSet.add(en);
+              this.damageEnemy(en, p.dmg, { poisonStacks: p.poisonStacks, poisonDps: p.poisonDps, type: 'crit', headshot: isHeadshot });
+              this.spawnBurst(p.x, p.y, p.z, p.color, 9, 4.5);
             } else if (p.kind === 'solar') {
               // TOXIC IGNITION COMBO!
-              this.spawnBurst(p.x, 1.0, p.z, 0xffcb47, 20, 8.5);
+              this.spawnBurst(p.x, p.y, p.z, 0xffcb47, 20, 8.5);
               if (en.poisonStacks > 0) {
                 const stacks = en.poisonStacks;
                 en.poisonStacks = 0;
@@ -1010,17 +1550,17 @@ export class EarthArenaGame {
                 this.callbacks.onPraise?.('ignition', { priority: true, bonusText: 'TOXIC IGNITION!', duration: 4000 });
                 for (const splashEn of [...this.enemies]) {
                   if (Math.hypot(splashEn.x - en.x, splashEn.z - en.z) <= 5.5) {
-                    this.damageEnemy(splashEn, p.dmg + stacks * 38, { poisonStacks: 2, poisonDps: 14, type: 'combo' });
+                    this.damageEnemy(splashEn, p.dmg + stacks * 38, { poisonStacks: 2, poisonDps: 14, type: 'combo', headshot: splashEn === en && isHeadshot });
                   }
                 }
               } else {
-                this.damageEnemy(en, p.dmg, { type: 'normal' });
+                this.damageEnemy(en, p.dmg, { type: p.dmgType || 'normal', headshot: isHeadshot });
               }
               remove = true;
               break;
             } else {
-              this.damageEnemy(en, p.dmg, { poisonStacks: p.poisonStacks, poisonDps: p.poisonDps, type: 'poison' });
-              this.spawnBurst(p.x, 1.0, p.z, p.color, 6, 3.5);
+              this.damageEnemy(en, p.dmg, { poisonStacks: p.poisonStacks, poisonDps: p.poisonDps, type: p.dmgType || 'poison', headshot: isHeadshot });
+              this.spawnBurst(p.x, p.y, p.z, p.color, 6, 3.5);
               remove = true;
               break;
             }
@@ -1116,6 +1656,20 @@ export class EarthArenaGame {
         en.z += (dz / dist) * en.speed * slowMult * dt;
       }
 
+      // Enemy obstacle collision with arena buildings & silos
+      if (en.type !== 'shrieker') {
+        for (const ob of this.env.obstacles) {
+          const odx = en.x - ob.x;
+          const odz = en.z - ob.z;
+          const od = Math.hypot(odx, odz);
+          const minOd = ob.r + en.parts.radius * 0.7;
+          if (od < minOd && od > 0.001) {
+            en.x = ob.x + (odx / od) * minOd;
+            en.z = ob.z + (odz / od) * minOd;
+          }
+        }
+      }
+
       en.root.position.set(en.x, 0, en.z);
       en.root.rotation.y = Math.atan2(dx, dz);
 
@@ -1169,11 +1723,18 @@ export class EarthArenaGame {
       b.x += b.vx * dt;
       b.z += b.vz * dt;
       b.mesh.position.set(b.x, 1.25, b.z);
-      if (Math.hypot(b.x - h.x, b.z - h.z) < 0.9) {
+      let bulletHitCover = false;
+      for (const ob of this.env.obstacles) {
+        if (ob.blockShots && Math.hypot(b.x - ob.x, b.z - ob.z) <= ob.r + 0.25) {
+          bulletHitCover = true;
+          break;
+        }
+      }
+      if (Math.hypot(b.x - h.x, b.z - h.z) < 0.9 && h.y < 1.35) {
         this.damageHero(b.dmg);
         this.scene.remove(b.mesh);
         this.enemyBullets.splice(i, 1);
-      } else if (b.life <= 0) {
+      } else if (bulletHitCover || b.life <= 0) {
         this.scene.remove(b.mesh);
         this.enemyBullets.splice(i, 1);
       }
@@ -1224,6 +1785,17 @@ export class EarthArenaGame {
       }
     }
 
+    // Tracers fade
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const tr = this.tracers[i];
+      tr.life -= dt;
+      tr.mesh.material.opacity = Math.max(0, tr.life * 6.5);
+      if (tr.life <= 0) {
+        this.scene.remove(tr.mesh);
+        this.tracers.splice(i, 1);
+      }
+    }
+
     // Particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
@@ -1239,14 +1811,7 @@ export class EarthArenaGame {
       }
     }
 
-    // Smooth Elevated 3rd-Person Camera Follow + Micro-Shake
-    this.camShake = Math.max(0, this.camShake - dt * 1.8);
-    const sx = (Math.random() - 0.5) * this.camShake;
-    const sy = (Math.random() - 0.5) * this.camShake;
-    const desiredCamPos = new THREE.Vector3(h.x + sx, this.camDist * 0.72 + sy, h.z + this.camDist * 0.78);
-    this.camera.position.lerp(desiredCamPos, 0.14);
-    this.camera.lookAt(h.x, 1.0, h.z - 2.2);
-
+    this.heroModel.updateOverheadBar(h.hp / h.maxHp, h.shield / h.maxShield, this.camera);
     this.drawRadar(yaw);
     this.emitHud();
   }
@@ -1269,16 +1834,23 @@ export class EarthArenaGame {
     if (rem > 0) h.hp = Math.max(0, h.hp - rem);
 
     if (h.hp <= 0) {
+      const durationSec = Math.max(1, Math.round((performance.now() - (this.matchStartedAt || performance.now())) / 1000));
+      const mode = this.hudCfg?.cameraMode || 'tps';
       this.stop();
       this.callbacks.onSaveProgress?.({
         bestScore: Math.max(this.stats.bestScore || 0, this.score),
         highestWave: Math.max(this.stats.highestWave || 1, this.wave),
       });
       this.callbacks.onGameOver?.({
+        sectorId: this.sector?.id || 'malabar',
+        cameraMode: mode,
         score: this.score,
         wave: this.wave,
+        kills: this.runKills,
+        headshots: this.runHeadshots,
         poisonKills: this.runPoisonKills,
         comboBest: this.stats.comboBest || 0,
+        durationSec,
       });
     }
   }
@@ -1299,6 +1871,16 @@ export class EarthArenaGame {
     });
 
     const scale = r / this.env.arenaRadius;
+
+    // Arena Buildings & Tactical Structures on Radar
+    for (const ob of this.env.obstacles) {
+      if (ob.r < 0.8) continue;
+      ctx.fillStyle = ob.blockShots ? 'rgba(45, 212, 255, 0.25)' : 'rgba(140, 175, 210, 0.18)';
+      const rad = Math.max(2.5, ob.r * scale);
+      ctx.beginPath();
+      ctx.rect(cx + ob.x * scale - rad, cy + ob.z * scale - rad, rad * 2, rad * 2);
+      ctx.fill();
+    }
 
     // Acid pools
     for (const pool of this.acidPools) {

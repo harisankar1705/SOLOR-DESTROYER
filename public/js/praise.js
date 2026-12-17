@@ -1,9 +1,9 @@
-import { sound } from './audio.js';
+import { sound } from './audio.js?v=6';
 
 const PRAISE_BANK = {
   drop: [
     { pose: 'brief', badge: 'ORBITAL DROP', quote: 'Touchdown confirmed, Ace! Coat the swarm in Venom and show them Earth’s finest!' },
-    { pose: 'praise', badge: 'COMMS LINKED', quote: 'Looking sharp in that armor! I’m right on your channel—let’s purge this sector!' },
+    { pose: 'praise', badge: 'COMMS LINKED', quote: 'Looking sharp in that plague coat and mask! I’m right on your channel—let’s purge this sector!' },
   ],
   poisonFirst: [
     { pose: 'praise', badge: 'TOXIC ARTISTRY', quote: 'Ooh, look at that emerald toxin eat right through them! Brilliant bio-tactics!' },

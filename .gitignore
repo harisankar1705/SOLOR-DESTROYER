@@ -1,6 +1,8 @@
 node_modules/
 data/.session_secret
 data/users.json
+data/*.db
+data/*.db-*
 data/*.tmp
 .env
 .env.*
