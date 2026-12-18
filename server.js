@@ -169,7 +169,7 @@ function safeResolve(baseDir, relPath) {
   return resolved;
 }
 
-function serveFile(res, filePath) {
+function serveFile(req, res, filePath) {
   fs.stat(filePath, (err, stat) => {
     if (err || !stat.isFile()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -183,13 +183,21 @@ function serveFile(res, filePath) {
       'Content-Type': mime,
       'Cache-Control': noCache ? 'no-cache, must-revalidate' : 'public, max-age=3600',
     });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
     fs.createReadStream(filePath).pipe(res);
   });
 }
 
 async function handleApi(req, res, pathname) {
-  if (req.method === 'GET' && pathname === '/api/health') {
-    const cloud = await callSupabaseApi('/health', 'GET', null, '', 2500);
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/health') {
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    const cloud = await callSupabaseApi('/health', 'GET', null, '', 1200);
     if (cloud.networkOk && cloud.status === 200 && cloud.data?.ok) {
       return sendJson(res, 200, {
         ok: true,
@@ -451,8 +459,16 @@ async function handleApi(req, res, pathname) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = decodeURIComponent(parsedUrl.pathname);
+
+    if ((req.method === 'GET' || req.method === 'HEAD') && (pathname === '/health' || pathname === '/healthz')) {
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return sendJson(res, 200, { ok: true, service: 'earth-bio-defense' });
+    }
 
     if (pathname.startsWith('/api/')) {
       return await handleApi(req, res, pathname);
@@ -465,7 +481,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(403);
         return res.end('Forbidden');
       }
-      return serveFile(res, target);
+      return serveFile(req, res, target);
     }
 
     const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
@@ -474,13 +490,29 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(403);
       return res.end('Forbidden');
     }
-    return serveFile(res, target);
+    return serveFile(req, res, target);
   } catch (err) {
     console.error('[server error]', err);
     if (!res.headersSent) {
       sendJson(res, 500, { error: err.message || 'Internal server error' });
     }
   }
+});
+
+server.on('error', (err) => {
+  console.error('[server listen error]', err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
+
+process.on('SIGTERM', () => {
+  server.close(() => process.exit(0));
 });
 
 server.listen(PORT, HOST, () => {
