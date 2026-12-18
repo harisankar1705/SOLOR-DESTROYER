@@ -69,6 +69,8 @@ const MIME_TYPES = {
   '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
@@ -179,9 +181,44 @@ function serveFile(req, res, filePath) {
     const ext = path.extname(filePath).toLowerCase();
     const mime = MIME_TYPES[ext] || 'application/octet-stream';
     const noCache = ext === '.html' || ext === '.css' || ext === '.js' || ext === '.mjs';
+    const cacheCtrl = noCache ? 'no-cache, must-revalidate' : 'public, max-age=3600';
+    const total = stat.size;
+    const rangeHeader = req.headers.range;
+
+    if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
+      const [rawStart, rawEnd] = rangeHeader.trim().replace(/^bytes=/i, '').split('-');
+      let start = rawStart ? Number(rawStart) : 0;
+      let end = rawEnd ? Number(rawEnd) : total - 1;
+      if (!rawStart && rawEnd) {
+        start = Math.max(0, total - Number(rawEnd));
+        end = total - 1;
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start >= total || end < start) {
+        res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+        res.end();
+        return;
+      }
+      end = Math.min(end, total - 1);
+      res.writeHead(206, {
+        'Content-Type': mime,
+        'Content-Range': `bytes ${start}-${end}/${total}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': end - start + 1,
+        'Cache-Control': cacheCtrl,
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+
     res.writeHead(200, {
       'Content-Type': mime,
-      'Cache-Control': noCache ? 'no-cache, must-revalidate' : 'public, max-age=3600',
+      'Accept-Ranges': 'bytes',
+      'Content-Length': total,
+      'Cache-Control': cacheCtrl,
     });
     if (req.method === 'HEAD') {
       res.end();

@@ -3498,10 +3498,21 @@ body:not(.phase-arena) .praise-stage {
   box-shadow: 0 0 32px rgba(0, 0, 0, 0.75);
 }
 
-#story-canvas {
+#story-canvas,
+.story-video {
   width: 100%;
   height: 100%;
   display: block;
+  object-fit: cover;
+  background: #03070e;
+}
+
+.story-stage.has-video .story-subtitle {
+  top: 12px;
+  bottom: auto;
+  padding: 7px 14px;
+  font-size: 13px;
+  background: rgba(4, 10, 18, 0.72);
 }
 
 .story-subtitle {

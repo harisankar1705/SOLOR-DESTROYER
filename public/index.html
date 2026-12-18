@@ -919,13 +919,15 @@
           <h2 id="story-chapter-title">HUMANITY ERASED</h2>
         </div>
         <div class="story-top-actions">
-          <span id="story-timecode" class="rank-pill">00:00 / 00:34</span>
+          <span id="story-timecode" class="rank-pill">00:00 / 00:09</span>
+          <button id="story-mute-btn" class="hud-chip-btn">🔊 AUDIO ON</button>
           <button id="story-skip-btn" class="hud-chip-btn danger">✕ SKIP / CONTINUE</button>
         </div>
       </div>
 
-      <div class="story-stage">
-        <canvas id="story-canvas" width="1280" height="720"></canvas>
+      <div id="story-stage" class="story-stage has-video">
+        <video id="story-video" class="story-video" src="/assets/story/backstory_trailer.mp4" playsinline preload="auto"></video>
+        <canvas id="story-canvas" width="1280" height="720" class="hidden"></canvas>
         <div id="story-subtitle" class="story-subtitle"></div>
       </div>
 
