@@ -55,6 +55,7 @@
       <div class="panel-accent cyan"></div>
       <div class="row-gap">
         <span id="server-status-pill" class="status-pill"><span class="pulse-dot cyan"></span>AUTH NODE READY</span>
+        <button id="auth-story-btn" class="hud-chip-btn">🎬 STORY VIDEO</button>
         <button id="auth-mute-btn" class="icon-btn" title="Toggle Audio">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
@@ -238,6 +239,7 @@
       <div class="hub-globe-actions">
         <button id="globe-spin-btn" class="hud-chip-btn">⏸ Pause Spin</button>
         <button id="globe-reset-btn" class="hud-chip-btn">⊕ Malabar [76.3°E, 10°N]</button>
+        <button id="hub-story-btn" class="hud-chip-btn gold">🎬 BACKSTORY</button>
       </div>
     </div>
 
@@ -282,6 +284,16 @@
         </svg>
         <span>SPIN</span>
       </button>
+
+      <button id="hub-clues-btn" class="hub-rail-btn clues" title="100-Level Campaign &amp; 1:10 Reverse Lab Clues">
+        <span id="hub-clues-badge" class="rail-badge">0/10</span>
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="11" width="16" height="10" rx="2"/>
+          <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          <circle cx="12" cy="16" r="1.4" fill="currentColor"/>
+        </svg>
+        <span>CLUES</span>
+      </button>
     </div>
 
     <!-- Entrance Primary CTA: Parallelogram PLAY Button (reveals Hotspots on click) -->
@@ -301,6 +313,9 @@
         <div class="section-heading" style="margin-bottom:0;">HOTSPOT ZONES</div>
         <button id="hub-hotspot-back-btn" class="hud-chip-btn" style="padding:3px 9px;font-size:10px;">← BACK</button>
       </div>
+      <button id="sector-lock-banner" type="button" class="sector-lock-btn">
+        🔒 SECRET LAB LOCKED · LVL <span id="lock-camp-lvl">0</span>/100 · CLUES <span id="lock-clue-cnt">0</span>/10
+      </button>
       <div id="sector-list" class="sector-cards"></div>
     </div>
 
@@ -319,7 +334,7 @@
       </div>
       <button id="deploy-arena-btn" class="btn-deploy-mega">
         <span class="deploy-glow"></span>
-        <span>ORBITAL DROP → LAUNCH 3D COMBAT</span>
+        <span id="deploy-btn-text">ORBITAL DROP → LAUNCH LEVEL 1/100</span>
       </button>
     </div>
   </section>
@@ -384,9 +399,14 @@
         </div>
       </div>
 
+      <div id="suicide-timer-pill" class="suicide-timer-pill hidden">
+        ☠ MELTDOWN: <strong id="suicide-timer-text">03:00</strong> · -65% SHIELD
+      </div>
+
       <div id="boss-bar-wrap" class="boss-bar-wrap cyber-panel hidden">
         <div class="boss-head">
-          <span class="boss-skull">☠ APEX BIO-LEVIATHAN</span>
+          <span id="boss-name" class="boss-skull">☠ APEX BIO-LEVIATHAN</span>
+          <span id="boss-skill-alert" class="boss-skill-alert hidden"></span>
           <span id="boss-hp-text">1200 / 1200</span>
         </div>
         <div class="boss-track"><div id="boss-hp-fill" class="boss-fill" style="width:100%"></div></div>
@@ -858,9 +878,17 @@
       <div class="gameover-layout">
         <img src="/assets/characters/lyra-hype.png" alt="Commander Lyra" class="gameover-lyra" />
         <div class="gameover-body">
-          <div class="mono-label gold">EXTRACTION COMPLETE</div>
+          <div id="gameover-kicker" class="mono-label gold">EXTRACTION COMPLETE</div>
           <h2 id="gameover-title">VALIANT DEFENSE, ACE!</h2>
           <p id="gameover-quote">“Your tactical data is uploaded to Earth Command—ready for another drop?”</p>
+          <div id="stage-clue-card" class="stage-clue-card hidden">
+            <div class="stage-clue-head">
+              <strong id="stage-clue-code">📡 CIPHER INTERCEPTED</strong>
+              <span id="stage-clue-sector" class="rank-pill">MALABAR · WAVES 1–10</span>
+            </div>
+            <div id="stage-clue-reverse" class="clue-reverse-line"></div>
+            <div id="stage-clue-riddle" class="clue-riddle"></div>
+          </div>
           <div class="go-stats">
             <div class="go-stat"><span>FINAL SCORE</span><strong id="go-score">0</strong></div>
             <div class="go-stat"><span>WAVE REACHED</span><strong id="go-wave">1</strong></div>
@@ -876,6 +904,61 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== CINEMATIC BACKSTORY VIDEO MODAL ==================== -->
+  <div id="story-modal" class="modal-backdrop hidden">
+    <div class="modal-card cyber-panel-hero story-modal-card">
+      <div class="cyber-corner c-tl"></div><div class="cyber-corner c-tr"></div>
+      <div class="cyber-corner c-bl"></div><div class="cyber-corner c-br"></div>
+
+      <div class="story-topbar">
+        <div>
+          <div id="story-chapter-tag" class="mono-label crimson">DAY 00 // NON-EARTH ARRIVAL</div>
+          <h2 id="story-chapter-title">HUMANITY ERASED</h2>
+        </div>
+        <div class="story-top-actions">
+          <span id="story-timecode" class="rank-pill">00:00 / 00:34</span>
+          <button id="story-skip-btn" class="hud-chip-btn danger">✕ SKIP / CONTINUE</button>
+        </div>
+      </div>
+
+      <div class="story-stage">
+        <canvas id="story-canvas" width="1280" height="720"></canvas>
+        <div id="story-subtitle" class="story-subtitle"></div>
+      </div>
+
+      <div id="story-progress-track" class="story-progress-track" title="Seek Backstory Video">
+        <div id="story-progress-fill" class="story-progress-fill"></div>
+      </div>
+
+      <div class="story-controls-row">
+        <button id="story-playpause-btn" class="hud-chip-btn">⏸ PAUSE</button>
+        <div id="story-chapters-bar" class="story-chapters-bar"></div>
+        <button id="story-antarctica-btn" class="hud-chip-btn gold">🔐 VIEW 1:10 REVERSE CLUES (0/10)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 100-LEVEL REVERSE CIPHER CLUES VAULT MODAL ==================== -->
+  <div id="clues-modal" class="modal-backdrop hidden">
+    <div class="modal-card cyber-panel-hero clues-modal-card">
+      <div class="cyber-corner c-tl"></div><div class="cyber-corner c-tr"></div>
+      <div class="cyber-corner c-bl"></div><div class="cyber-corner c-br"></div>
+      <div class="modal-head">
+        <div>
+          <div class="mono-label cyan">CAMPAIGN RATIO 1:10 · ONE REVERSE CLUE PER 10 LEVELS CLEARED</div>
+          <h2>ENCRYPTED LAB SIGNALS (<span id="clues-progress-title">0/10 CLUES · LEVEL 0/100</span>)</h2>
+        </div>
+        <div class="modal-head-right">
+          <button id="close-clues-btn" class="hud-chip-btn danger">✕ Close [ESC]</button>
+        </div>
+      </div>
+      <div class="clues-sub-banner" id="clues-sub-banner">
+        Complete every 10 levels to intercept a backwards cipher transmission pointing toward where his sister and her son are held. Reach Level 100 (10/10 clues) to reveal the hidden sector on the Earth Globe.
+      </div>
+      <div id="clues-grid" class="clues-grid"></div>
     </div>
   </div>
 

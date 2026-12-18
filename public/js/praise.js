@@ -21,8 +21,11 @@ const PRAISE_BANK = {
     { pose: 'hype', badge: '12x UNSTOPPABLE!', quote: 'TWELVE IN A ROW?! You’re dancing through that swarm like a legend!' },
     { pose: 'hype', badge: 'VIRULENT ACE!', quote: 'My threat radar can’t even keep up with you! Pure perfection out there!' },
   ],
+  bossSpawn: [
+    { pose: 'brief', badge: 'ANTAGONIST BREACH', quote: 'High-speed Apex hostiles detected! Stay mobile—watch for ground telegraph rings!' },
+  ],
   bossKill: [
-    { pose: 'hype', badge: 'LEVIATHAN SLAIN!', quote: 'APEX TITAN DOWN! Incredible finish, Commander—Earth owes you a standing ovation!' },
+    { pose: 'hype', badge: 'ANTAGONIST SLAIN!', quote: 'ANTAGONIST DOWN! Incredible evasion and precision, Operator!' },
   ],
   waveClear: [
     { pose: 'praise', badge: 'WAVE CLEARED!', quote: 'Sector scrubbed spotless! Catch your breath and upgrade your arsenal in the Bio-Armory!' },

@@ -7,6 +7,7 @@ function defaultStats(faction = 'venom') {
     faction,
     characterId: 'plague',
     level: 1,
+    campaignLevel: 0,
     xp: 0,
     credits: 350,
     freeSpins: 3,
@@ -17,7 +18,7 @@ function defaultStats(faction = 'venom') {
     headshots: 0,
     comboBest: 0,
     preferredSector: 'malabar',
-    unlockedSectors: ['malabar', 'tokyo', 'sahara', 'arctic'],
+    unlockedSectors: ['malabar', 'tokyo', 'sahara', 'arctic', 'russia'],
     weaponLevels: { venom: 1, blight: 1, contagion: 1, solar: 1, serpent: 1, viper: 1, railgun: 1 },
     gunParts: {
       equipped: { barrel: 'std', core: 'std', mag: 'std', optic: 'std' },

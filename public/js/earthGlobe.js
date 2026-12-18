@@ -91,7 +91,67 @@ export const SECTORS = [
       enemyHpMult: 1.4,
     },
   },
+  {
+    id: 'russia',
+    code: 'SECTOR 05',
+    name: 'Russia: Black Penal Prison Yard',
+    coords: [54.99, 51.14],
+    coordsLabel: '51.14° N · 54.99° E',
+    hazard: 'BLOOD-FRENZY +25% CRIT',
+    threat: 'THREAT: BRUTAL',
+    desc: 'Open-air Siberian prison courtyard ringed by bloodstained concrete walls, iron cages, watchtowers, and human bone piles. Guarded by Warden Korvax.',
+    theme: {
+      skyTop: 0x16090c,
+      skyFog: 0x261015,
+      floorPrimary: '#1b1617',
+      floorAccent: '#e11d48',
+      secondaryAccent: '#b91c1c',
+      crystalColor: 0xef4444,
+      crystalSecondary: 0x991b1b,
+      crystalEmissive: 0x7f1d1d,
+      sunColor: 0xfecdd3,
+      earthTint: 0xe11d48,
+      toxinBonus: 1.18,
+      enemyHpMult: 1.32,
+      critBonus: 0.15,
+    },
+  },
+  {
+    id: 'antarctica',
+    code: 'SECTOR 06 // SUICIDE PROTOCOL',
+    name: 'Antarctica: Secret Bio-Lab 13',
+    hiddenUntilUnlock: true,
+    coords: [106.83, -78.46],
+    coordsLabel: '78.46° S · 106.83° E',
+    hazard: '☠ SUICIDE MISSION · 180s MELTDOWN · -65% SHIELD REGEN',
+    threat: 'THREAT: SUICIDE MISSION',
+    desc: 'ONE-WAY SUICIDE RESCUE: Breach Lab 13 before the 3-minute reactor meltdown erases everything, defeat Subject-Zero Architect, and save your sister & her son!',
+    theme: {
+      skyTop: 0x04101d,
+      skyFog: 0x091d34,
+      floorPrimary: '#0c1a2a',
+      floorAccent: '#22d3ee',
+      secondaryAccent: '#f43f5e',
+      crystalColor: 0x22d3ee,
+      crystalSecondary: 0xf43f5e,
+      crystalEmissive: 0x0e7490,
+      sunColor: 0xcffafe,
+      earthTint: 0x22d3ee,
+      toxinBonus: 1.25,
+      enemyHpMult: 1.5,
+      ultChargeBonus: 1.3,
+    },
+  },
 ];
+
+export function isAntarcticaUnlocked(stats) {
+  return Number(stats?.campaignLevel || 0) >= 100;
+}
+
+export function getVisibleSectors(stats) {
+  const unlocked = isAntarcticaUnlocked(stats);
+  return SECTORS.filter((s) => !s.hiddenUntilUnlock || unlocked);
+}
 
 function createProceduralEarthTexture() {
   const c = document.createElement('canvas');
@@ -151,6 +211,7 @@ export class EarthGlobeController {
     this.last = 0;
     this.active = true;
     this.markersVisible = false;
+    this.antarcticaUnlocked = false;
     this.selectedSectorId = 'malabar';
     this.onSelectSector = null;
 
@@ -317,7 +378,8 @@ export class EarthGlobeController {
         // Once MapLibre loads its first frame, add glowing sector beacons (hidden until PLAY!)
         for (const sector of SECTORS) {
           const el = document.createElement('div');
-          el.className = 'earth-marker' + (sector.id === this.selectedSectorId ? ' selected' : '') + (this.markersVisible ? '' : ' hidden');
+          const hideSecret = sector.hiddenUntilUnlock && !this.antarcticaUnlocked;
+          el.className = 'earth-marker' + (sector.id === this.selectedSectorId ? ' selected' : '') + ((!this.markersVisible || hideSecret) ? ' hidden' : '');
           el.title = `${sector.code}: ${sector.name}`;
           el.innerHTML = '<span class="earth-marker-pulse"></span><span class="earth-marker-pin"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 2C7.8 2 4.5 5.3 4.5 9.4C4.5 14.8 12 22 12 22C12 22 19.5 14.8 19.5 9.4C19.5 5.3 16.2 2 12 2Z" fill="currentColor" stroke="#ffffff" stroke-width="1.6"/><circle cx="12" cy="9.4" r="3" fill="#041524"/></svg></span>';
           el.addEventListener('click', (e) => {
@@ -362,17 +424,24 @@ export class EarthGlobeController {
 
   setMarkersVisible(visible) {
     this.markersVisible = Boolean(visible);
-    for (const item of this.markers.values()) {
-      item.el.classList.toggle('hidden', !this.markersVisible);
+    for (const [id, item] of this.markers.entries()) {
+      const hiddenSecret = id === 'antarctica' && !this.antarcticaUnlocked;
+      item.el.classList.toggle('hidden', !this.markersVisible || hiddenSecret);
     }
   }
 
+  setAntarcticaUnlocked(unlocked) {
+    this.antarcticaUnlocked = Boolean(unlocked);
+    this.setMarkersVisible(this.markersVisible);
+  }
+
   selectSector(sectorId, fly = true) {
-    this.selectedSectorId = sectorId;
+    const allowed = sectorId === 'antarctica' && !this.antarcticaUnlocked ? 'malabar' : sectorId;
+    this.selectedSectorId = allowed;
     for (const [id, item] of this.markers.entries()) {
-      item.el.classList.toggle('selected', id === sectorId);
+      item.el.classList.toggle('selected', id === allowed);
     }
-    const sec = SECTORS.find((s) => s.id === sectorId) || SECTORS[0];
+    const sec = SECTORS.find((s) => s.id === allowed) || SECTORS[0];
     if (fly && this.map) {
       this.map.flyTo({ center: sec.coords, zoom: 3.3, speed: 1.15, essential: true });
     }

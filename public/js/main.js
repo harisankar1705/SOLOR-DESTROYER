@@ -1,10 +1,12 @@
 import { api } from './api.js?v=6';
 import { sound } from './audio.js?v=6';
-import { EarthGlobeController, SECTORS } from './earthGlobe.js?v=6';
+import { EarthGlobeController, SECTORS, getVisibleSectors, isAntarcticaUnlocked } from './earthGlobe.js?v=6';
+import { LAB_CLUES, getActiveCampaignStage, getUnlockedClues, TOTAL_CAMPAIGN_LEVELS } from './clues.js?v=6';
 import { PraiseDirector } from './praise.js?v=6';
 import { EarthArenaGame } from './game3d.js?v=6';
 import { CHARACTERS, DEFAULT_CHARACTER_ID, getCharacterById } from './characters.js?v=6';
 import { CharacterArcPreview } from './characterPreview.js?v=6';
+import { StoryVideoPlayer } from './storyPlayer.js?v=6';
 import {
   WEAPONS,
   GUN_PART_SLOTS,
@@ -21,6 +23,22 @@ import {
 const globe = new EarthGlobeController();
 const praise = new PraiseDirector();
 const charPreview = new CharacterArcPreview('char-preview-canvas');
+const storyPlayer = new StoryVideoPlayer({
+  getCampaignLevel: () => currentUser?.stats?.campaignLevel || 0,
+  onTargetAntarctica: () => {
+    if (currentUser && isAntarcticaUnlocked(currentUser.stats)) {
+      setPhase('globe');
+      setHubHotspotsOpen(true);
+      selectSector('antarctica', true);
+    }
+  },
+  onOpenClues: () => {
+    if (currentUser) {
+      setPhase('globe');
+      openCluesModal();
+    }
+  },
+});
 
 let currentUser = null;
 let selectedSectorId = 'malabar';
@@ -199,8 +217,41 @@ function syncProfileToHub() {
   if (spinBadge) {
     spinBadge.textContent = st.freeSpins > 0 ? String(st.freeSpins) : '◈';
   }
+  const campLvl = Math.min(TOTAL_CAMPAIGN_LEVELS, Number(st.campaignLevel || 0));
+  const clueCount = Math.min(10, Math.floor(campLvl / 10));
+  const unlocked = isAntarcticaUnlocked(st);
+
+  globe.setAntarcticaUnlocked(unlocked);
+  const cluesBadge = document.getElementById('hub-clues-badge');
+  if (cluesBadge) cluesBadge.textContent = `${clueCount}/10`;
+  const stage = getActiveCampaignStage(campLvl);
+  const lockBanner = document.getElementById('sector-lock-banner');
+  if (lockBanner) {
+    lockBanner.classList.toggle('unlocked', unlocked);
+    lockBanner.innerHTML = unlocked
+      ? `🔓 SEAL BROKEN · ANTARCTICA SUICIDE LAB-13 UNLOCKED (10/10 CLUES)`
+      : `🔒 LAB LOCKED · STAGE ${stage.stage}/10 (${stage.sectorLabel}) · CLUES <span id="lock-clue-cnt">${clueCount}</span>/10`;
+  }
+  updateDeployButtonLabel();
   syncDbStatusPill();
   refreshRecentMatches();
+}
+
+function updateDeployButtonLabel() {
+  const deployTxt = document.getElementById('deploy-btn-text');
+  if (!deployTxt) return;
+  const campLvl = Math.min(TOTAL_CAMPAIGN_LEVELS, Number(currentUser?.stats?.campaignLevel || 0));
+  const stage = getActiveCampaignStage(campLvl);
+  if (selectedSectorId === 'antarctica') {
+    deployTxt.textContent = '☠ LAUNCH SUICIDE MISSION (BIO-LAB 13 · 180s)';
+  } else if (!stage.complete && selectedSectorId === stage.sectorId) {
+    const curWave = Math.max(stage.startWave, campLvl + 1);
+    deployTxt.textContent = `PLAY STAGE ${stage.stage}/10 · ${stage.sectorLabel} (LVL ${curWave}–${stage.endWave})`;
+  } else {
+    const sec = SECTORS.find((s) => s.id === selectedSectorId);
+    const label = sec ? sec.name.toUpperCase() : 'SECTOR';
+    deployTxt.textContent = `FREE PATROL · ${label} (STAGE ${stage.stage}: ${stage.sectorLabel})`;
+  }
 }
 
 function setHubHotspotsOpen(open) {
@@ -213,16 +264,30 @@ function setHubHotspotsOpen(open) {
 function renderSectorCards() {
   const container = document.getElementById('sector-list');
   const hotspotSvg = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M12 2C7.8 2 4.5 5.3 4.5 9.4C4.5 14.8 12 22 12 22C12 22 19.5 14.8 19.5 9.4C19.5 5.3 16.2 2 12 2Z" fill="currentColor" opacity="0.24" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="9.4" r="2.8" fill="currentColor"/></svg>';
-  container.innerHTML = SECTORS.map(
-    (sec) => `
-    <button class="sector-card ${sec.id === selectedSectorId ? 'active' : ''}" data-sector="${sec.id}">
+  const campLvl = Math.min(TOTAL_CAMPAIGN_LEVELS, Number(currentUser?.stats?.campaignLevel || 0));
+  const stage = getActiveCampaignStage(campLvl);
+  const visible = getVisibleSectors(currentUser?.stats);
+  if (!visible.some((s) => s.id === selectedSectorId)) {
+    selectedSectorId = !stage.complete ? stage.sectorId : visible[0].id;
+  }
+  container.innerHTML = visible.map((sec) => {
+    const isTarget = !stage.complete && sec.id === stage.sectorId;
+    const isSuicide = sec.id === 'antarctica';
+    const tagHtml = isSuicide
+      ? `<span class="sector-stage-tag">☠ SUICIDE MISSION · BIO-LAB 13</span>`
+      : isTarget
+        ? `<span class="sector-stage-tag">★ CAMPAIGN STAGE ${stage.stage} · WAVES ${stage.startWave}–${stage.endWave}</span>`
+        : '';
+    return `
+    <button class="sector-card ${sec.id === selectedSectorId ? 'active' : ''} ${isTarget ? 'campaign-target' : ''} ${isSuicide ? 'suicide-sector' : ''}" data-sector="${sec.id}">
       <div>
         <strong>${sec.name}</strong>
         <small>${sec.code} · ${sec.coordsLabel}</small>
+        ${tagHtml}
       </div>
       <span class="hotspot-pin-icon">${hotspotSvg}</span>
-    </button>`
-  ).join('');
+    </button>`;
+  }).join('');
 
   container.querySelectorAll('.sector-card').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -233,8 +298,9 @@ function renderSectorCards() {
 }
 
 function selectSector(id, fly = true) {
-  selectedSectorId = id;
-  const sec = SECTORS.find((s) => s.id === id) || SECTORS[0];
+  const visible = getVisibleSectors(currentUser?.stats);
+  const sec = visible.find((s) => s.id === id) || visible[0];
+  selectedSectorId = sec.id;
   document.getElementById('selected-sector-code').textContent = sec.code;
   document.getElementById('selected-sector-coords').textContent = sec.coordsLabel;
   document.getElementById('selected-sector-name').textContent = sec.name;
@@ -242,8 +308,76 @@ function selectSector(id, fly = true) {
   document.getElementById('selected-sector-hazard').textContent = sec.hazard;
   document.getElementById('selected-sector-diff').textContent = sec.threat;
 
-  document.querySelectorAll('.sector-card').forEach((c) => c.classList.toggle('active', c.dataset.sector === id));
-  globe.selectSector(id, fly);
+  document.querySelectorAll('.sector-card').forEach((c) => c.classList.toggle('active', c.dataset.sector === sec.id));
+  updateDeployButtonLabel();
+  globe.selectSector(sec.id, fly);
+}
+
+const flippedClues = new Set();
+let pendingNextSectorId = null;
+
+function renderCluesModal() {
+  const campLvl = Math.min(TOTAL_CAMPAIGN_LEVELS, Number(currentUser?.stats?.campaignLevel || 0));
+  const unlockedList = getUnlockedClues(campLvl);
+  const titleEl = document.getElementById('clues-progress-title');
+  if (titleEl) titleEl.textContent = `${unlockedList.length}/10 CLUES · LEVEL ${campLvl}/100`;
+
+  const banner = document.getElementById('clues-sub-banner');
+  if (banner) {
+    banner.textContent = isAntarcticaUnlocked(currentUser?.stats)
+      ? 'SEAL BROKEN! All 10 Reverse Cipher Clues decrypted — Sector 06 [ANTARCTICA: SECRET BIO-LAB 13] is now revealed on your Earth Globe Hotspots!'
+      : 'Complete every 10 levels (1:10) to intercept a backwards cipher pointing toward where his sister and her son are held. Reach Level 100 to break the lock and reveal the hidden lab sector.';
+  }
+
+  const grid = document.getElementById('clues-grid');
+  if (!grid) return;
+  grid.innerHTML = LAB_CLUES.map((c) => {
+    const isUnlocked = campLvl >= c.requiredLevel;
+    const isFlipped = flippedClues.has(c.clueNumber);
+    if (!isUnlocked) {
+      return `
+        <div class="clue-card locked">
+          <div class="clue-card-head">
+            <strong>🔒 ${c.code}</strong>
+            <span class="rank-pill">CLEAR LVL ${c.requiredLevel}</span>
+          </div>
+          <div class="clue-sector-tag">📍 ${c.sectorTag || ''}</div>
+          <div class="clue-reverse-line">[ENCRYPTED BACKWARDS TRANSMISSION LOCKED]</div>
+          <div class="clue-riddle">Clear Stage (${c.sectorTag || `LVL ${c.requiredLevel}`}) Boss Guardian to intercept this tricky reverse clue.</div>
+        </div>
+      `;
+    }
+    return `
+      <div class="clue-card">
+        <div class="clue-card-head">
+          <strong>🔓 ${c.code}</strong>
+          <button type="button" class="hud-chip-btn flip-clue-btn" data-clue="${c.clueNumber}">${isFlipped ? '↺ SHOW REVERSE' : '↻ FLIP REVERSE'}</button>
+        </div>
+        <div class="clue-sector-tag">📍 ${c.sectorTag || ''}</div>
+        <div class="clue-reverse-line ${isFlipped ? 'flipped' : ''}">${isFlipped ? c.decodedText : c.reverseText}</div>
+        <div class="clue-riddle">${c.riddle}</div>
+      </div>
+    `;
+  }).join('');
+
+  grid.querySelectorAll('.flip-clue-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sound.playClick();
+      const num = Number(btn.dataset.clue);
+      if (flippedClues.has(num)) flippedClues.delete(num);
+      else flippedClues.add(num);
+      renderCluesModal();
+    });
+  });
+}
+
+function openCluesModal() {
+  document.getElementById('clues-modal')?.classList.remove('hidden');
+  renderCluesModal();
+}
+
+function closeCluesModal() {
+  document.getElementById('clues-modal')?.classList.add('hidden');
 }
 
 function enterGlobeHub(user) {
@@ -252,7 +386,8 @@ function enterGlobeHub(user) {
   currentUser.stats.gunParts = normalizeGunParts(currentUser.stats.gunParts);
   currentUser.stats.hudSettings = normalizeHudSettings(currentUser.stats.hudSettings);
   currentUser.stats.keybinds = normalizeKeybinds(currentUser.stats.keybinds);
-  selectedSectorId = user.stats?.preferredSector || 'malabar';
+  const activeStage = getActiveCampaignStage(user.stats?.campaignLevel || 0);
+  selectedSectorId = !activeStage.complete ? activeStage.sectorId : (isAntarcticaUnlocked(user.stats) ? 'antarctica' : (user.stats?.preferredSector || 'malabar'));
   syncProfileToHub();
   renderSectorCards();
   selectSector(selectedSectorId, true);
@@ -261,6 +396,9 @@ function enterGlobeHub(user) {
   refreshWeaponDockSvgs();
   setHubHotspotsOpen(false);
   setPhase('globe');
+  if (!localStorage.getItem('earth_story_seen_v1')) {
+    storyPlayer.open(0);
+  }
 }
 
 function refreshWeaponDockSvgs() {
@@ -356,6 +494,20 @@ function saveStatsDebounced(extra = {}) {
 
 const game = new EarthArenaGame({
   onPraise: (cat, opts) => praise.trigger(cat, opts),
+  onClueUnlocked: (clue, unlockedAntarctica) => {
+    sound.playAuthSuccess();
+    syncProfileToHub();
+    renderSectorCards();
+    praise.trigger('bossKill', {
+      priority: true,
+      badge: unlockedAntarctica ? 'ALL 10 CLUES DECODED!' : `${clue.code} DECRYPTED`,
+      quote: unlockedAntarctica
+        ? `SEAL BROKEN! ${clue.reverseText} -> ANTARCTICA BIO-LAB 13 REVEALED ON EARTH GLOBE!`
+        : `Reverse Cipher Intercepted: "${clue.reverseText}" — ${clue.riddle}`,
+      bonusText: unlockedAntarctica ? 'SECTOR 06 ANTARCTICA UNLOCKED!' : '+200 CLUE BONUS CREDITS',
+      duration: 6200,
+    });
+  },
   onSaveProgress: (extra) => saveStatsDebounced(extra),
   onOpenArmory: () => openArmory(),
   onOpenSettings: () => openSettings(),
@@ -382,9 +534,69 @@ const game = new EarthArenaGame({
     document.getElementById('go-combo').textContent = `x${res.comboBest}`;
     const durEl = document.getElementById('go-duration');
     if (durEl) durEl.textContent = formatDurationSec(res.durationSec || 0);
+
+    const kickerEl = document.getElementById('gameover-kicker');
+    const titleEl = document.getElementById('gameover-title');
+    const quoteEl = document.getElementById('gameover-quote');
+    const clueCardEl = document.getElementById('stage-clue-card');
+    const retryBtn = document.getElementById('retry-arena-btn');
+    pendingNextSectorId = null;
+
+    if (res.stageComplete) {
+      const sc = res.stageComplete;
+      const nxt = sc.nextStage;
+      if (kickerEl) kickerEl.textContent = `STAGE ${sc.stage}/10 CLEARED · CLUE INTERCEPTED`;
+      if (titleEl) {
+        titleEl.textContent = nxt?.isSuicideFinal
+          ? 'ALL 10 CLUES DECODED — ANTARCTICA UNLOCKED!'
+          : `${sc.sectorLabel} CLEARED!`;
+      }
+      if (quoteEl) {
+        quoteEl.textContent = nxt?.isSuicideFinal
+          ? '“All 10 reverse ciphers align at Bio-Lab 13! Deploy to Antarctica for the Suicide Rescue!”'
+          : `“10 waves cleared in ${sc.sectorLabel}! Advance to ${nxt.sectorLabel} (Waves ${nxt.startWave}–${nxt.endWave}) for the next cipher.”`;
+      }
+      if (clueCardEl && sc.clue) {
+        clueCardEl.classList.remove('hidden');
+        document.getElementById('stage-clue-code').textContent = `📡 ${sc.clue.code}`;
+        document.getElementById('stage-clue-sector').textContent = sc.clue.sectorTag || sc.sectorLabel;
+        document.getElementById('stage-clue-reverse').textContent = sc.clue.reverseText;
+        document.getElementById('stage-clue-riddle').textContent = sc.clue.riddle;
+      } else {
+        clueCardEl?.classList.add('hidden');
+      }
+      if (nxt?.sectorId) {
+        pendingNextSectorId = nxt.sectorId;
+        if (retryBtn) {
+          retryBtn.textContent = nxt.isSuicideFinal
+            ? '☠ LAUNCH SUICIDE MISSION → ANTARCTICA'
+            : `➤ NEXT STAGE: ${nxt.sectorLabel} (${nxt.startWave}–${nxt.endWave})`;
+        }
+      }
+    } else if (res.isSuicideMission && res.victory) {
+      clueCardEl?.classList.add('hidden');
+      if (kickerEl) kickerEl.textContent = 'SUICIDE MISSION VICTORY · +2,500 CR BONUS';
+      if (titleEl) titleEl.textContent = 'SISTER & HER SON RESCUED!';
+      if (quoteEl) quoteEl.textContent = '“Subject-Zero Architect is neutralized! You shattered Cryo-Vault 13 with seconds left and extracted your family alive!”';
+      if (retryBtn) retryBtn.textContent = '☠ REPLAY SUICIDE MISSION';
+    } else if (res.isSuicideMission) {
+      clueCardEl?.classList.add('hidden');
+      if (kickerEl) kickerEl.textContent = 'SUICIDE MISSION FAILED';
+      if (titleEl) titleEl.textContent = res.reason || 'BIO-LAB 13 LOST';
+      if (quoteEl) quoteEl.textContent = '“The reactor breached inside Antarctica Lab 13 before rescue. Upgrade in Armory and strike faster!”';
+      if (retryBtn) retryBtn.textContent = '☠ RETRY SUICIDE MISSION';
+    } else {
+      clueCardEl?.classList.add('hidden');
+      if (kickerEl) kickerEl.textContent = 'EXTRACTION COMPLETE';
+      if (titleEl) titleEl.textContent = 'VALIANT DEFENSE, ACE!';
+      if (quoteEl) quoteEl.textContent = '“Your tactical data is uploaded to Earth Command—ready for another drop?”';
+      if (retryBtn) retryBtn.textContent = '↻ REDEPLOY SECTOR';
+    }
+
     document.getElementById('gameover-modal').classList.remove('hidden');
 
     syncProfileToHub();
+    renderSectorCards();
     await api.saveProfile(currentUser.stats);
     const matches = await api.recordMatch({
       sectorId: res.sectorId,
@@ -403,7 +615,7 @@ const game = new EarthArenaGame({
     syncDbStatusPill();
     refreshLeaderboard();
   },
-  onHudUpdate: ({ hero, score, wave, enemiesLeft, combo, boss, stats }) => {
+  onHudUpdate: ({ hero, score, wave, enemiesLeft, combo, boss, stats, suicideTimer, isSuicideMission, isCampaignSector, campaignStage }) => {
     document.getElementById('hud-player-name').textContent = currentUser?.displayName || 'Ace';
     document.getElementById('hud-level-badge').textContent = `LVL ${stats.level}`;
     const xpPct = Math.min(100, Math.round((stats.xp / (stats.level * 300)) * 100));
@@ -436,7 +648,26 @@ const game = new EarthArenaGame({
       botShdEl.style.width = `${shdPct}%`;
     }
 
-    document.getElementById('hud-wave-label').textContent = `WAVE ${wave}`;
+    const waveLabelEl = document.getElementById('hud-wave-label');
+    if (waveLabelEl) {
+      if (isSuicideMission) {
+        waveLabelEl.textContent = `SUICIDE ${wave}/3`;
+      } else if (isCampaignSector && campaignStage) {
+        waveLabelEl.textContent = `STAGE ${campaignStage.stage} · ${wave}/${campaignStage.endWave}`;
+      } else {
+        waveLabelEl.textContent = `PATROL W${wave}`;
+      }
+    }
+    const timerPill = document.getElementById('suicide-timer-pill');
+    const timerText = document.getElementById('suicide-timer-text');
+    if (timerPill && timerText) {
+      if (isSuicideMission && suicideTimer !== null && suicideTimer !== undefined) {
+        timerPill.classList.remove('hidden');
+        timerText.textContent = formatDurationSec(Math.ceil(suicideTimer));
+      } else {
+        timerPill.classList.add('hidden');
+      }
+    }
     document.getElementById('hud-enemies-left').textContent = `HOSTILES: ${enemiesLeft}`;
     document.getElementById('hud-score').textContent = score.toLocaleString();
     document.getElementById('hud-credits').textContent = stats.credits;
@@ -453,8 +684,23 @@ const game = new EarthArenaGame({
     const bossWrap = document.getElementById('boss-bar-wrap');
     if (boss) {
       bossWrap.classList.remove('hidden');
+      const nameEl = document.getElementById('boss-name');
+      if (nameEl) nameEl.textContent = `☠ ${boss.name || 'APEX BIO-LEVIATHAN'}`;
+      const skEl = document.getElementById('boss-skill-alert');
+      if (skEl) {
+        if (boss.skillAlert) {
+          skEl.textContent = boss.skillAlert;
+          skEl.classList.remove('hidden');
+        } else {
+          skEl.classList.add('hidden');
+        }
+      }
       document.getElementById('boss-hp-text').textContent = `${Math.max(0, Math.ceil(boss.hp))} / ${boss.maxHp}`;
-      document.getElementById('boss-hp-fill').style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+      const fillEl = document.getElementById('boss-hp-fill');
+      fillEl.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+      if (boss.color) {
+        fillEl.style.background = `linear-gradient(90deg, ${boss.color}, #ff9a3c)`;
+      }
     } else {
       bossWrap.classList.add('hidden');
     }
@@ -476,7 +722,9 @@ const game = new EarthArenaGame({
 });
 
 async function launchArena() {
-  const sec = SECTORS.find((s) => s.id === selectedSectorId) || SECTORS[0];
+  const visible = getVisibleSectors(currentUser?.stats);
+  const sec = visible.find((s) => s.id === selectedSectorId) || visible[0];
+  selectedSectorId = sec.id;
   currentUser.stats.preferredSector = sec.id;
   saveStatsDebounced();
 
@@ -1027,6 +1275,15 @@ function setupHubAndArenaEvents() {
     document.getElementById('hud-mute-btn').textContent = icon;
   };
 
+  document.getElementById('auth-story-btn')?.addEventListener('click', () => {
+    sound.playClick();
+    storyPlayer.open(0);
+  });
+  document.getElementById('hub-story-btn')?.addEventListener('click', () => {
+    sound.playClick();
+    storyPlayer.open(0);
+  });
+
   [document.getElementById('auth-mute-btn'), document.getElementById('hub-mute-btn'), document.getElementById('hud-mute-btn')].forEach((b) => {
     b?.addEventListener('click', () => {
       sound.toggleMute();
@@ -1059,6 +1316,15 @@ function setupHubAndArenaEvents() {
     sound.playClick();
     openSpinModal();
   });
+  document.getElementById('hub-clues-btn')?.addEventListener('click', () => {
+    sound.playClick();
+    openCluesModal();
+  });
+  document.getElementById('sector-lock-banner')?.addEventListener('click', () => {
+    sound.playClick();
+    openCluesModal();
+  });
+  document.getElementById('close-clues-btn')?.addEventListener('click', closeCluesModal);
   document.getElementById('close-spin-btn')?.addEventListener('click', closeSpinModal);
   document.getElementById('spin-action-btn')?.addEventListener('click', executeSpin);
 
@@ -1188,6 +1454,7 @@ function setupHubAndArenaEvents() {
     await api.logout();
     currentUser = null;
     document.getElementById('gameover-modal').classList.add('hidden');
+    document.getElementById('clues-modal')?.classList.add('hidden');
     document.getElementById('spin-modal')?.classList.add('hidden');
     document.getElementById('character-arc-modal')?.classList.add('hidden');
     document.getElementById('armory-modal').classList.add('hidden');
@@ -1207,10 +1474,23 @@ function setupHubAndArenaEvents() {
     setPhase('globe');
   });
 
-  document.getElementById('retry-arena-btn').addEventListener('click', launchArena);
+  document.getElementById('retry-arena-btn').addEventListener('click', () => {
+    if (pendingNextSectorId) {
+      const nextId = pendingNextSectorId;
+      pendingNextSectorId = null;
+      selectSector(nextId, true);
+    }
+    launchArena();
+  });
   document.getElementById('return-globe-btn').addEventListener('click', () => {
+    if (pendingNextSectorId) {
+      const nextId = pendingNextSectorId;
+      pendingNextSectorId = null;
+      selectSector(nextId, true);
+    }
     document.getElementById('gameover-modal').classList.add('hidden');
     syncProfileToHub();
+    renderSectorCards();
     setHubHotspotsOpen(false);
     setPhase('globe');
   });
@@ -1248,7 +1528,11 @@ function setupHubAndArenaEvents() {
     }
 
     const kb = normalizeKeybinds(currentUser?.stats?.keybinds);
-    if (e.code === 'Escape' && !document.getElementById('spin-modal')?.classList.contains('hidden')) {
+    if (e.code === 'Escape' && !document.getElementById('story-modal')?.classList.contains('hidden')) {
+      storyPlayer.stop();
+    } else if (e.code === 'Escape' && !document.getElementById('clues-modal')?.classList.contains('hidden')) {
+      closeCluesModal();
+    } else if (e.code === 'Escape' && !document.getElementById('spin-modal')?.classList.contains('hidden')) {
       closeSpinModal();
     } else if (e.code === 'Escape' && !document.getElementById('character-arc-modal')?.classList.contains('hidden')) {
       closeCharacterArc();

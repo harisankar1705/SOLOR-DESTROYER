@@ -4,7 +4,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { WEAPONS, computePartModifiers, normalizeHudSettings, normalizeKeybinds } from './weapons.js?v=6';
-import { buildHeroModel, buildEnemyModel, buildArenaEnvironment, buildFirstPersonViewmodel } from './models.js?v=6';
+import { buildHeroModel, buildEnemyModel, buildArenaEnvironment, buildFirstPersonViewmodel, pickBossArchetype } from './models.js?v=6';
+import { getActiveCampaignStage, getNextStageAfter, getClueForClearedLevel, TOTAL_CAMPAIGN_LEVELS } from './clues.js?v=6';
 import { createSoftParticleTexture, createToxicPoolTexture } from './textures.js?v=6';
 import { sound } from './audio.js?v=6';
 
@@ -204,7 +205,7 @@ export class EarthArenaGame {
     }, { passive: true });
   }
 
-  start(sector, userProfile) {
+  start(sector, userProfile, options = {}) {
     this.initRenderer();
     this.stop();
 
@@ -325,6 +326,8 @@ export class EarthArenaGame {
     this.pickups = [];
     this.orbitalBeams = [];
     this.tracers = [];
+    this.telegraphs = [];
+    this.hero.frostSlow = 0;
 
     // Run session counters
     this.score = 0;
@@ -342,14 +345,50 @@ export class EarthArenaGame {
     this.waveEnemiesToSpawn = 0;
     this.spawnTimer = 0;
 
-    this.spawnWave(1);
+    const savedCampaign = Math.min(TOTAL_CAMPAIGN_LEVELS, Math.max(0, Number(this.stats.campaignLevel || 0)));
+    this.activeStage = getActiveCampaignStage(savedCampaign);
+    this.isSuicideMission = sector.id === 'antarctica';
+    this.isCampaignSector = !this.isSuicideMission && !this.activeStage.complete && sector.id === this.activeStage.sectorId;
+    this.suicideTimer = this.isSuicideMission ? 180 : 0;
+    this.suicideMaxWaves = 3;
+
+    const startLvl = this.isSuicideMission
+      ? 1
+      : this.isCampaignSector
+        ? Math.max(this.activeStage.startWave, savedCampaign + 1)
+        : (options.startLevel || 1);
+    this.spawnWave(startLvl);
 
     this.running = true;
     this.paused = false;
     this.syncCameraUi();
     this.lastTime = performance.now();
-    this.callbacks.onPraise?.('drop', { force: true, duration: 4200 });
-    this.pushKillFeed(`Deployed to ${sector.name}`, sector.theme.floorAccent || '#20f5a6');
+    if (this.isSuicideMission) {
+      this.callbacks.onPraise?.('drop', {
+        force: true,
+        priority: true,
+        badge: 'SUICIDE MISSION · LAB 13',
+        quote: '180 seconds until Lab 13 reactor meltdown! Shield regen is failing — destroy Subject-Zero Architect and rescue your sister & her son!',
+        duration: 5400,
+      });
+      this.pushKillFeed('☠ SUICIDE MISSION: 180s TO RESCUE SISTER & SON!', '#ff4d6d');
+    } else if (this.isCampaignSector) {
+      this.callbacks.onPraise?.('drop', {
+        force: true,
+        duration: 4200,
+        badge: `STAGE ${this.activeStage.stage}/10 · ${this.activeStage.sectorLabel}`,
+      });
+      this.pushKillFeed(
+        `Campaign Stage ${this.activeStage.stage}/10: ${sector.name} (Waves ${this.activeStage.startWave}–${this.activeStage.endWave})`,
+        sector.theme.floorAccent || '#20f5a6'
+      );
+    } else {
+      this.callbacks.onPraise?.('drop', { force: true, duration: 4200 });
+      this.pushKillFeed(
+        `Patrol Drop: ${sector.name} (Campaign target: ${this.activeStage.sectorLabel})`,
+        sector.theme.floorAccent || '#20f5a6'
+      );
+    }
     this.emitHud();
     this.loop(this.lastTime);
   }
@@ -367,6 +406,12 @@ export class EarthArenaGame {
     if (this.animFrameId) {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
+    }
+    if (this.telegraphs && this.scene) {
+      for (const tg of this.telegraphs) {
+        this.scene.remove(tg.outer, tg.inner);
+      }
+      this.telegraphs = [];
     }
   }
 
@@ -487,19 +532,54 @@ export class EarthArenaGame {
   spawnWave(waveNum) {
     this.wave = waveNum;
     this.wavePending = false;
-    const isBossWave = waveNum % 3 === 0;
-    this.waveEnemiesToSpawn = 7 + waveNum * 3;
+
+    if (this.isSuicideMission) {
+      const isBossWave = waveNum >= 2;
+      this.waveEnemiesToSpawn = waveNum === 1 ? 8 : waveNum === 2 ? 10 : 12;
+      this.spawnTimer = 0.22;
+
+      if (isBossWave) {
+        const bCfg = pickBossArchetype(waveNum === 2 ? 'arctic' : 'antarctica', 1);
+        this.spawnEnemy('boss', bCfg);
+        this.pushKillFeed(`☠ SUICIDE WAVE ${waveNum}/${this.suicideMaxWaves}: ${bCfg.name} ENGAGED!`, '#ff4d6d');
+        this.callbacks.onPraise?.('bossSpawn', {
+          priority: true,
+          badge: waveNum === 3 ? 'FINAL ANTAGONIST · LAB 13' : 'VANGUARD WARDEN',
+          quote: waveNum === 3
+            ? `${bCfg.name} guards your sister & her son! End him before meltdown!`
+            : `${bCfg.name} blocks the inner vault — break through fast!`,
+          duration: 4600,
+        });
+      } else {
+        this.pushKillFeed(`☠ SUICIDE WAVE 1/${this.suicideMaxWaves}: BREACH LAB PERIMETER!`, '#ff6b81');
+      }
+      return;
+    }
+
+    const isBossWave = waveNum % 5 === 0 || (waveNum === 3 && this.isCampaignSector && (this.stats.campaignLevel || 0) < 5);
+    this.waveEnemiesToSpawn = 5 + Math.min(11, Math.floor(waveNum / 6)) + (waveNum % 10 === 0 ? 2 : 0);
     this.spawnTimer = 0.25;
 
     if (isBossWave) {
-      this.spawnEnemy('boss');
-      this.pushKillFeed(`⚠ APEX BIO-LEVIATHAN DETECTED!`, '#ff4d6d');
+      const bCfg = pickBossArchetype(this.sector?.id || 'malabar', waveNum);
+      this.spawnEnemy('boss', bCfg);
+      const isClueBoss = this.isCampaignSector && waveNum % 10 === 0 && waveNum <= TOTAL_CAMPAIGN_LEVELS;
+      const clueTag = isClueBoss ? ' [CLUE GUARDIAN]' : '';
+      this.pushKillFeed(`⚠ WAVE ${waveNum}: ${bCfg.name}${clueTag} ENTERED!`, '#ff4d6d');
+      this.callbacks.onPraise?.('bossSpawn', {
+        priority: true,
+        badge: `${bCfg.title}${clueTag}`,
+        quote: `Warning, Ace! ${bCfg.name} incoming on Wave ${waveNum} — watch out for ${bCfg.skillLabel}!`,
+        duration: 4500,
+      });
+    } else if (this.isCampaignSector) {
+      this.pushKillFeed(`Stage ${this.activeStage.stage}/10 · Level ${waveNum}/${this.activeStage.endWave} incoming!`, '#2dd4ff');
     } else {
-      this.pushKillFeed(`Wave ${waveNum} incoming!`, '#2dd4ff');
+      this.pushKillFeed(`Patrol Wave ${waveNum} incoming!`, '#2dd4ff');
     }
   }
 
-  spawnEnemy(forceType = null) {
+  spawnEnemy(forceType = null, forcedBossCfg = null) {
     const angle = Math.random() * Math.PI * 2;
     const dist = this.env.arenaRadius - 3.5;
     const x = Math.cos(angle) * dist;
@@ -508,27 +588,36 @@ export class EarthArenaGame {
     let type = forceType;
     if (!type) {
       const r = Math.random();
-      if (this.wave >= 3 && r > 0.78) type = 'juggernaut';
-      else if (this.wave >= 2 && r > 0.56) type = 'shrieker';
+      if ((this.wave >= 3 || this.isSuicideMission) && r > 0.78) type = 'juggernaut';
+      else if ((this.wave >= 2 || this.isSuicideMission) && r > 0.54) type = 'shrieker';
       else if (r > 0.34) type = 'stalker';
       else type = 'skitter';
     }
 
-    const { root, parts } = buildEnemyModel(type);
+    const bossCfg = type === 'boss' ? (forcedBossCfg || pickBossArchetype(this.sector?.id || 'malabar', this.wave)) : null;
+    const { root, parts } = buildEnemyModel(type, bossCfg?.id);
     root.position.set(x, 0, z);
     this.scene.add(root);
 
-    const hpMult = (1 + (this.wave - 1) * 0.16) * this.sector.theme.enemyHpMult;
+    const suicideHpBoost = this.isSuicideMission && type !== 'boss' ? 1.15 : 1.0;
+    const hpMult = (1 + Math.min(2.6, (this.wave - 1) * 0.045)) * this.sector.theme.enemyHpMult * suicideHpBoost;
     const cfg = {
       skitter: { hp: 52, speed: 5.8, dmg: 10, score: 65, credits: 12 },
       stalker: { hp: 85, speed: 6.4, dmg: 14, score: 95, credits: 18 },
       shrieker: { hp: 72, speed: 4.5, dmg: 12, score: 110, credits: 22 },
       juggernaut: { hp: 220, speed: 3.3, dmg: 22, score: 190, credits: 36 },
-      boss: { hp: 920 + this.wave * 180, speed: 3.4, dmg: 28, score: 850, credits: 180 },
+      boss: {
+        hp: 460 + Math.min(900, this.wave * 24),
+        speed: bossCfg?.speed || 7.1,
+        dmg: bossCfg?.dmg || 38,
+        score: 950,
+        credits: 210,
+      },
     }[type];
 
     this.enemies.push({
       type,
+      bossCfg,
       root,
       parts,
       x,
@@ -546,7 +635,11 @@ export class EarthArenaGame {
       poisonTimer: 0,
       poisonTickAcc: 0,
       acidArmorBreak: 0,
-      attackCd: 0.9,
+      attackCd: 0.85,
+      skillCd: bossCfg ? 2.1 : 999,
+      skillAlertTimer: 0,
+      activeSkillText: '',
+      dashBurstTimer: 0,
       hitFlash: 0,
       phase: Math.random() * 6.28,
     });
@@ -615,7 +708,7 @@ export class EarthArenaGame {
     const mods = this.partMods || computePartModifiers(this.stats);
     const mult = this.getWeaponMult(w.key) * mods.dmgMult;
     const poisonMult = this.getWeaponMult(w.key) * mods.poisonMult;
-    const isCrit = Math.random() < mods.critChance;
+    const isCrit = Math.random() < (mods.critChance + (this.sector?.theme?.critBonus || 0));
     const dmgFinalMult = isCrit ? mult * 1.55 : mult;
     const projSpeedMult = mods.equipped.barrel !== 'std' ? 1.18 : 1.0;
     const dmgType = isCrit ? 'crit' : 'poison';
@@ -986,7 +1079,7 @@ export class EarthArenaGame {
     }
 
     // Charge Ultimate slightly on damage
-    const ultBonus = this.partMods?.ultBonus || 1;
+    const ultBonus = (this.partMods?.ultBonus || 1) * (this.sector?.theme?.ultChargeBonus || 1);
     this.hero.ultCharge = Math.min(100, this.hero.ultCharge + (opts.headshot ? 4.5 : opts.type === 'combo' ? 5 : 1.5) * ultBonus);
 
     if (en.hp <= 0) {
@@ -1044,9 +1137,15 @@ export class EarthArenaGame {
 
     // Commander Lyra Praise Triggers!
     if (en.type === 'boss') {
-      this.stats.credits += 120;
-      this.pushKillFeed(`☠ APEX LEVIATHAN SLAIN! +120 Credits`, '#ffcb47');
-      this.callbacks.onPraise?.('bossKill', { priority: true, bonusText: '+120 BONUS CREDITS', duration: 4800 });
+      const bName = en.bossCfg?.name || 'APEX TITAN';
+      this.stats.credits += 150;
+      this.pushKillFeed(`☠ ${bName} SLAIN! +150 Credits`, '#ffcb47');
+      this.callbacks.onPraise?.('bossKill', {
+        priority: true,
+        badge: `${bName} DEFEATED!`,
+        bonusText: '+150 BONUS CREDITS',
+        duration: 4800,
+      });
     } else if (wasPoisoned && !this.firstPoisonPraised) {
       this.firstPoisonPraised = true;
       this.callbacks.onPraise?.('poisonFirst', { priority: true, bonusText: 'POISON MASTERY +25', duration: 4000 });
@@ -1215,6 +1314,15 @@ export class EarthArenaGame {
       }
     }
 
+    if (this.isSuicideMission) {
+      this.suicideTimer = Math.max(0, this.suicideTimer - dt);
+      if (this.suicideTimer <= 0) {
+        this.pushKillFeed('☠ REACTOR MELTDOWN — LAB 13 LOST!', '#ff2e63');
+        this.finishMatch({ victory: false, reason: 'REACTOR MELTDOWN — BIO-LAB 13 COLLAPSED!' });
+        return;
+      }
+    }
+
     // Smoothly interpolate ADS zoom and camera FOV
     const mode = this.hudCfg?.cameraMode || 'tps';
     const isShooterCam = mode !== 'arcade';
@@ -1256,7 +1364,9 @@ export class EarthArenaGame {
     const mLen = Math.hypot(mx, mz);
     if (mLen > 0) { mx /= mLen; mz /= mLen; }
 
-    const speedMult = (h.dashTimer > 0 ? 2.75 : 1.0) * (1 - h.crouchAlpha * 0.38) * (1 - this.adsAlpha * 0.18);
+    if (h.frostSlow > 0) h.frostSlow = Math.max(0, h.frostSlow - dt);
+    const frostMult = h.frostSlow > 0 ? 0.65 : 1.0;
+    const speedMult = (h.dashTimer > 0 ? 2.75 : 1.0) * (1 - h.crouchAlpha * 0.38) * (1 - this.adsAlpha * 0.18) * frostMult;
     h.x += mx * h.speed * speedMult * dt;
     h.z += mz * h.speed * speedMult * dt;
 
@@ -1289,7 +1399,7 @@ export class EarthArenaGame {
     }
 
     if (h.shieldDelay > 0) h.shieldDelay -= dt;
-    else h.shield = Math.min(h.maxShield, h.shield + dt * 9);
+    else h.shield = Math.min(h.maxShield, h.shield + dt * (this.isSuicideMission ? 3.1 : 9));
 
     // Arena boundary & obstacle collision
     const maxR = this.env.arenaRadius - 1.3;
@@ -1459,20 +1569,102 @@ export class EarthArenaGame {
       if (this.spawnTimer <= 0) {
         this.spawnEnemy();
         this.waveEnemiesToSpawn--;
-        this.spawnTimer = Math.max(0.45, 1.35 - this.wave * 0.08);
+        this.spawnTimer = Math.max(0.32, 1.05 - Math.min(0.65, this.wave * 0.012));
       }
     } else if (this.enemies.length === 0 && !this.wavePending) {
       this.wavePending = true;
-      this.stats.credits += 75 + this.wave * 20;
+      const cleared = this.wave;
+      this.stats.credits += 75 + Math.min(400, cleared * 12);
       this.stats.freeSpins = (this.stats.freeSpins || 0) + 1;
+
+      if (this.isSuicideMission) {
+        if (cleared >= this.suicideMaxWaves) {
+          this.stats.credits += 2500;
+          this.stats.suicideCleared = true;
+          this.finishMatch({
+            victory: true,
+            reason: 'SISTER & HER SON RESCUED FROM BIO-LAB 13!',
+          });
+          return;
+        }
+        this.callbacks.onPraise?.('waveClear', {
+          priority: true,
+          badge: `SUICIDE WAVE ${cleared}/${this.suicideMaxWaves} CLEARED`,
+          bonusText: `${Math.ceil(this.suicideTimer)}s BEFORE MELTDOWN — PUSH DEEPER!`,
+          duration: 3200,
+        });
+        this.callbacks.onSaveProgress?.({
+          credits: this.stats.credits,
+          freeSpins: this.stats.freeSpins,
+        });
+        setTimeout(() => {
+          if (this.running) this.spawnWave(this.wave + 1);
+        }, 1700);
+        return;
+      }
+
+      if (this.isCampaignSector) {
+        if (cleared <= TOTAL_CAMPAIGN_LEVELS && cleared > (this.stats.campaignLevel || 0)) {
+          this.stats.campaignLevel = cleared;
+        }
+        this.stats.highestWave = Math.max(this.stats.highestWave || 1, cleared);
+
+        const clue = getClueForClearedLevel(cleared);
+        if (cleared >= this.activeStage.endWave) {
+          if (clue) {
+            this.stats.credits += 200;
+            this.pushKillFeed(`📡 ${clue.code}: ${clue.reverseText}`, '#22d3ee');
+            this.callbacks.onClueUnlocked?.(clue, cleared >= TOTAL_CAMPAIGN_LEVELS);
+          }
+          const nextStage = getNextStageAfter(cleared);
+          this.finishMatch({
+            stageComplete: {
+              stage: this.activeStage.stage,
+              clearedLevel: cleared,
+              sectorId: this.sector?.id || 'malabar',
+              sectorLabel: this.activeStage.sectorLabel,
+              clue,
+              nextStage,
+            },
+            reason: clue ? `${clue.code} DECRYPTED` : `STAGE ${this.activeStage.stage} CLEARED`,
+          });
+          return;
+        }
+
+        this.callbacks.onPraise?.('waveClear', {
+          priority: true,
+          badge: `STAGE ${this.activeStage.stage}/10 · LVL ${cleared}/${this.activeStage.endWave}`,
+          bonusText: `+${75 + Math.min(400, cleared * 12)} CR · CLUES ${Math.floor((this.stats.campaignLevel || 0) / 10)}/10`,
+          duration: 3400,
+        });
+        this.callbacks.onSaveProgress?.({
+          campaignLevel: this.stats.campaignLevel || 0,
+          highestWave: this.stats.highestWave,
+          credits: this.stats.credits,
+          freeSpins: this.stats.freeSpins,
+        });
+        setTimeout(() => {
+          if (this.running) this.spawnWave(this.wave + 1);
+        }, 2100);
+        return;
+      }
+
+      // Free Patrol mode on non-campaign sector
+      this.stats.highestWave = Math.max(this.stats.highestWave || 1, cleared);
       this.callbacks.onPraise?.('waveClear', {
         priority: true,
-        bonusText: `+${75 + this.wave * 20} CREDITS & +1 SPIN`,
-        duration: 4200,
+        badge: `PATROL WAVE ${cleared} CLEARED`,
+        bonusText: `+${75 + Math.min(400, cleared * 12)} CR · CAMPAIGN: ${this.activeStage.sectorLabel}`,
+        duration: 3400,
+      });
+      this.callbacks.onSaveProgress?.({
+        highestWave: this.stats.highestWave,
+        credits: this.stats.credits,
+        freeSpins: this.stats.freeSpins,
       });
       setTimeout(() => {
         if (this.running) this.spawnWave(this.wave + 1);
-      }, 2400);
+      }, 2100);
     }
 
     // Update Projectiles
@@ -1645,15 +1837,25 @@ export class EarthArenaGame {
       const dx = h.x - en.x;
       const dz = h.z - en.z;
       const dist = Math.hypot(dx, dz) || 1;
-      const slowMult = en.poisonStacks > 0 ? 0.72 : 1.0;
+      const slowMult = (en.poisonStacks > 0 ? 0.78 : 1.0) * (this.isSuicideMission ? 1.22 : 1.0);
+      const bossBoost = en.dashBurstTimer > 0 ? 1.85 : 1.0;
+
+      if (en.type === 'boss' && en.bossCfg) {
+        this.updateBossSkills(en, dt, h, dx, dz, dist);
+      }
 
       if (en.type === 'shrieker' && dist < 12) {
         // Hover strafe & shoot
-        en.x += (-dz / dist) * en.speed * 0.55 * dt;
-        en.z += (dx / dist) * en.speed * 0.55 * dt;
+        en.x += (-dz / dist) * en.speed * (this.isSuicideMission ? 0.68 : 0.55) * dt;
+        en.z += (dx / dist) * en.speed * (this.isSuicideMission ? 0.68 : 0.55) * dt;
+      } else if (en.type === 'boss' && dist < 7.5) {
+        // Fast agile boss flanking strafe instead of hugging statically
+        const dirSide = Math.sin(en.phase * 0.35) >= 0 ? 1 : -1;
+        en.x += (-dz / dist) * dirSide * en.speed * slowMult * 0.85 * dt;
+        en.z += (dx / dist) * dirSide * en.speed * slowMult * 0.85 * dt;
       } else if (dist > en.parts.radius + 0.65) {
-        en.x += (dx / dist) * en.speed * slowMult * dt;
-        en.z += (dz / dist) * en.speed * slowMult * dt;
+        en.x += (dx / dist) * en.speed * slowMult * bossBoost * dt;
+        en.z += (dz / dist) * en.speed * slowMult * bossBoost * dt;
       }
 
       // Enemy obstacle collision with arena buildings & silos
@@ -1688,15 +1890,17 @@ export class EarthArenaGame {
 
       // Enemy Attacks
       en.attackCd -= dt;
-      if ((en.type === 'shrieker' || en.type === 'boss') && dist < 24 && en.attackCd <= 0) {
-        en.attackCd = en.type === 'boss' ? 1.45 : 2.1;
-        const count = en.type === 'boss' ? 5 : 1;
+      if ((en.type === 'shrieker' || en.type === 'boss') && dist < 26 && en.attackCd <= 0) {
+        en.attackCd = en.type === 'boss' ? 1.25 : 2.1;
+        const count = en.type === 'boss' ? 3 : 1;
         const baseAng = Math.atan2(dx, dz);
+        const orbSpeed = en.type === 'boss' ? 18.5 : 14;
+        const orbColor = en.type === 'boss' ? (en.bossCfg?.primaryHex || 0xff2e63) : 0x38bdf8;
         for (let b = 0; b < count; b++) {
-          const ang = baseAng + (b - (count - 1) / 2) * 0.24;
+          const ang = baseAng + (b - (count - 1) / 2) * 0.28;
           const orb = new THREE.Mesh(
-            new THREE.SphereGeometry(0.26, 8, 8),
-            new THREE.MeshBasicMaterial({ color: en.type === 'boss' ? 0xff2e63 : 0x38bdf8 })
+            new THREE.SphereGeometry(en.type === 'boss' ? 0.34 : 0.26, 8, 8),
+            new THREE.MeshBasicMaterial({ color: orbColor })
           );
           orb.position.set(en.x, 1.35, en.z);
           this.scene.add(orb);
@@ -1704,17 +1908,20 @@ export class EarthArenaGame {
             mesh: orb,
             x: en.x,
             z: en.z,
-            vx: Math.sin(ang) * 14,
-            vz: Math.cos(ang) * 14,
+            vx: Math.sin(ang) * orbSpeed,
+            vz: Math.cos(ang) * orbSpeed,
             dmg: en.dmg,
-            life: 2.6,
+            life: 2.5,
           });
         }
-      } else if (dist <= en.parts.radius + 1.05 && en.attackCd <= 0) {
-        en.attackCd = 0.95;
+      } else if (dist <= en.parts.radius + 1.15 && en.attackCd <= 0) {
+        en.attackCd = 0.9;
         this.damageHero(en.dmg);
       }
     }
+
+    // Update Boss Telegraphed Ground Hazards
+    this.updateTelegraphs(dt, h);
 
     // Enemy Bullets
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
@@ -1816,16 +2023,223 @@ export class EarthArenaGame {
     this.emitHud();
   }
 
+  spawnTelegraph(x, z, radius, delay, dmg, colorHex, opts = {}) {
+    const outer = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.88, radius, 28),
+      new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+    );
+    outer.rotation.x = -Math.PI / 2;
+    outer.position.set(x, 0.08, z);
+
+    const inner = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 28),
+      new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.28 })
+    );
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.set(x, 0.06, z);
+    inner.scale.set(0.05, 0.05, 1);
+
+    this.scene.add(outer, inner);
+    this.telegraphs.push({
+      outer,
+      inner,
+      x,
+      z,
+      radius,
+      delay,
+      elapsed: 0,
+      dmg,
+      colorHex,
+      frost: Boolean(opts.frost),
+      pull: Boolean(opts.pull),
+    });
+  }
+
+  updateTelegraphs(dt, h) {
+    for (let i = this.telegraphs.length - 1; i >= 0; i--) {
+      const tg = this.telegraphs[i];
+      tg.elapsed += dt;
+      const frac = Math.min(1, tg.elapsed / tg.delay);
+      tg.inner.scale.set(Math.max(0.06, frac), Math.max(0.06, frac), 1);
+      tg.outer.rotation.z += dt * 2.5;
+
+      if (tg.pull) {
+        const pdx = tg.x - h.x;
+        const pdz = tg.z - h.z;
+        const pd = Math.hypot(pdx, pdz) || 1;
+        if (pd < tg.radius * 1.45 && pd > 0.6) {
+          h.x += (pdx / pd) * 4.4 * dt;
+          h.z += (pdz / pd) * 4.4 * dt;
+        }
+      }
+
+      if (tg.elapsed >= tg.delay) {
+        sound.playToxicIgnition();
+        this.spawnBurst(tg.x, 1.1, tg.z, tg.colorHex, 20, 8.2);
+        const colMat = new THREE.MeshBasicMaterial({
+          color: tg.colorHex,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+        });
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(tg.radius * 0.42, tg.radius * 0.68, 12, 14), colMat);
+        pillar.position.set(tg.x, 6, tg.z);
+        this.scene.add(pillar);
+        this.orbitalBeams.push({ mesh: pillar, life: 0.45 });
+
+        if (Math.hypot(h.x - tg.x, h.z - tg.z) <= tg.radius + 0.4 && h.y < 1.9) {
+          if (tg.frost) h.frostSlow = 1.6;
+          this.damageHero(tg.dmg);
+        }
+
+        this.scene.remove(tg.outer, tg.inner);
+        this.telegraphs.splice(i, 1);
+      }
+    }
+  }
+
+  updateBossSkills(en, dt, h, dx, dz, dist) {
+    const cfg = en.bossCfg;
+    if (!cfg) return;
+    if (en.dashBurstTimer > 0) en.dashBurstTimer -= dt;
+    if (en.skillAlertTimer > 0) {
+      en.skillAlertTimer -= dt;
+      if (en.skillAlertTimer <= 0) en.activeSkillText = '';
+    }
+    en.skillCd -= dt;
+    if (en.skillCd > 0) return;
+
+    en.skillCd = cfg.skillCd;
+    en.skillAlertTimer = 2.4;
+    en.activeSkillText = `⚡ ${cfg.skillLabel}`;
+    this.pushKillFeed(`☠ ${cfg.name}: ${cfg.skillLabel}!`, `#${new THREE.Color(cfg.primaryHex).getHexString()}`);
+
+    if (cfg.id === 'vexis') {
+      // Cyber Shogun: Phantom Blink dash to flanking position + neon cross-blade wave!
+      this.spawnBurst(en.x, 1.5, en.z, 0xff2e93, 18, 7.5);
+      const flankAng = Math.atan2(dz, dx) + (Math.random() > 0.5 ? 1.15 : -1.15);
+      const maxR = this.env.arenaRadius - 3.5;
+      en.x = Math.max(-maxR, Math.min(maxR, h.x + Math.cos(flankAng) * 7.2));
+      en.z = Math.max(-maxR, Math.min(maxR, h.z + Math.sin(flankAng) * 7.2));
+      this.spawnBurst(en.x, 1.5, en.z, 0xa855f7, 20, 8.0);
+      const aimA = Math.atan2(h.x - en.x, h.z - en.z);
+      for (const offset of [-0.18, 0.18]) {
+        const blade = new THREE.Mesh(
+          new THREE.BoxGeometry(1.7, 0.18, 0.45),
+          new THREE.MeshBasicMaterial({ color: offset < 0 ? 0xff2e93 : 0xa855f7 })
+        );
+        blade.position.set(en.x, 1.3, en.z);
+        blade.rotation.y = aimA + offset;
+        this.scene.add(blade);
+        this.enemyBullets.push({
+          mesh: blade,
+          x: en.x,
+          z: en.z,
+          vx: Math.sin(aimA + offset) * 21,
+          vz: Math.cos(aimA + offset) * 21,
+          dmg: cfg.skillDmg,
+          life: 1.9,
+        });
+      }
+    } else if (cfg.id === 'korvax') {
+      // Russian Prison Warden: Blood-chain tether pull + cleaver slam hazard!
+      this.spawnTracerLine(
+        new THREE.Vector3(en.x, 1.6, en.z),
+        new THREE.Vector3(h.x, 1.2, h.z),
+        0xef4444
+      );
+      if (dist > 3.5 && dist < 24) {
+        h.x -= (dx / dist) * 3.8;
+        h.z -= (dz / dist) * 3.8;
+      }
+      en.dashBurstTimer = 1.1;
+      this.spawnTelegraph(h.x, h.z, 4.4, 0.72, cfg.skillDmg, 0xef4444);
+    } else if (cfg.id === 'architect') {
+      // Antarctica Architect: Gravity Vortex anomaly + 4 Void Lances
+      this.spawnTelegraph(h.x, h.z, 5.2, 0.82, cfg.skillDmg, 0x22d3ee, { pull: true });
+      const baseA = Math.atan2(dx, dz);
+      for (let i = 0; i < 4; i++) {
+        const a = baseA + (i - 1.5) * 0.24;
+        const lance = new THREE.Mesh(
+          new THREE.ConeGeometry(0.24, 1.1, 6),
+          new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xf43f5e : 0x22d3ee })
+        );
+        lance.rotation.x = Math.PI / 2;
+        lance.position.set(en.x, 1.4, en.z);
+        this.scene.add(lance);
+        this.enemyBullets.push({
+          mesh: lance,
+          x: en.x,
+          z: en.z,
+          vx: Math.sin(a) * 20,
+          vz: Math.cos(a) * 20,
+          dmg: cfg.dmg,
+          life: 2.1,
+        });
+      }
+    } else if (cfg.id === 'solarus') {
+      // Sahara Pharaoh: 3 blazing Solar Meteor target strikes
+      for (let k = 0; k < 3; k++) {
+        const ox = k === 0 ? 0 : (Math.random() - 0.5) * 9.0;
+        const oz = k === 0 ? 0 : (Math.random() - 0.5) * 9.0;
+        this.spawnTelegraph(h.x + ox, h.z + oz, 3.2, 0.76 + k * 0.14, cfg.skillDmg, 0xff9f1c);
+      }
+    } else if (cfg.id === 'cryomatriarch') {
+      // Arctic Cryo-Queen: Frost Nova Prison around her + cryo burst
+      this.spawnTelegraph(en.x, en.z, 6.2, 0.68, cfg.skillDmg, 0x38bdf8, { frost: true });
+      this.spawnTelegraph(h.x, h.z, 3.4, 0.78, cfg.dmg, 0xa5f3fc, { frost: true });
+    } else {
+      // Kraken-IX Leviathan: High-speed Bio-Rage Surge + Acid Meteor blasts
+      en.dashBurstTimer = 1.25;
+      this.spawnAcidPool(en.x, en.z, 3.2, 4.5, 16);
+      this.spawnTelegraph(h.x, h.z, 3.8, 0.7, cfg.skillDmg, 0x7bff4d);
+    }
+  }
+
+  finishMatch({ victory = false, stageComplete = null, reason = '' } = {}) {
+    if (!this.running) return;
+    const durationSec = Math.max(1, Math.round((performance.now() - (this.matchStartedAt || performance.now())) / 1000));
+    const mode = this.hudCfg?.cameraMode || 'tps';
+    this.stop();
+    this.callbacks.onSaveProgress?.({
+      campaignLevel: this.stats.campaignLevel || 0,
+      credits: this.stats.credits || 0,
+      freeSpins: this.stats.freeSpins || 0,
+      suicideCleared: Boolean(this.stats.suicideCleared),
+      bestScore: Math.max(this.stats.bestScore || 0, this.score),
+      highestWave: Math.max(this.stats.highestWave || 1, this.wave),
+    });
+    this.callbacks.onGameOver?.({
+      sectorId: this.sector?.id || 'malabar',
+      cameraMode: mode,
+      score: this.score,
+      wave: this.wave,
+      kills: this.runKills,
+      headshots: this.runHeadshots,
+      poisonKills: this.runPoisonKills,
+      comboBest: this.stats.comboBest || 0,
+      durationSec,
+      victory,
+      stageComplete,
+      reason,
+      isSuicideMission: this.isSuicideMission,
+      isCampaignSector: this.isCampaignSector,
+      campaignStage: this.activeStage,
+    });
+  }
+
   damageHero(amount) {
     const h = this.hero;
     if (h.invuln > 0) return;
-    h.invuln = 0.25;
+    const maxSingleHit = Math.max(28, Math.floor((h.maxHp + h.maxShield) * 0.36));
+    const finalHit = Math.min(amount, maxSingleHit);
+    h.invuln = finalHit >= 32 ? 0.55 : 0.28;
     h.shieldDelay = 3.2;
-    this.camShake = 0.35;
+    this.camShake = Math.min(0.5, 0.25 + finalHit * 0.005);
     sound.playHurt();
     this.flashVignette('hurt');
 
-    let rem = amount;
+    let rem = finalHit;
     if (h.shield > 0) {
       const absorb = Math.min(h.shield, rem);
       h.shield -= absorb;
@@ -1834,24 +2248,7 @@ export class EarthArenaGame {
     if (rem > 0) h.hp = Math.max(0, h.hp - rem);
 
     if (h.hp <= 0) {
-      const durationSec = Math.max(1, Math.round((performance.now() - (this.matchStartedAt || performance.now())) / 1000));
-      const mode = this.hudCfg?.cameraMode || 'tps';
-      this.stop();
-      this.callbacks.onSaveProgress?.({
-        bestScore: Math.max(this.stats.bestScore || 0, this.score),
-        highestWave: Math.max(this.stats.highestWave || 1, this.wave),
-      });
-      this.callbacks.onGameOver?.({
-        sectorId: this.sector?.id || 'malabar',
-        cameraMode: mode,
-        score: this.score,
-        wave: this.wave,
-        kills: this.runKills,
-        headshots: this.runHeadshots,
-        poisonKills: this.runPoisonKills,
-        comboBest: this.stats.comboBest || 0,
-        durationSec,
-      });
+      this.finishMatch({ victory: false, reason: 'OPERATOR DOWN' });
     }
   }
 
@@ -1921,8 +2318,20 @@ export class EarthArenaGame {
       wave: this.wave,
       enemiesLeft: this.enemies.length + this.waveEnemiesToSpawn,
       combo: this.combo,
-      boss: boss ? { hp: boss.hp, maxHp: boss.maxHp } : null,
+      boss: boss
+        ? {
+            name: boss.bossCfg?.name || 'APEX BIO-LEVIATHAN',
+            hp: boss.hp,
+            maxHp: boss.maxHp,
+            skillAlert: boss.activeSkillText || '',
+            color: `#${new THREE.Color(boss.bossCfg?.primaryHex || 0xff2e63).getHexString()}`,
+          }
+        : null,
       stats: this.stats,
+      suicideTimer: this.isSuicideMission ? this.suicideTimer : null,
+      isSuicideMission: this.isSuicideMission,
+      isCampaignSector: this.isCampaignSector,
+      campaignStage: this.activeStage || null,
     });
   }
 }

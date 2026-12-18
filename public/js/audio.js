@@ -172,6 +172,22 @@ class SoundEngine {
   playHurt() {
     this.tone(150, 75, 0.16, 'sawtooth', 0.13);
   }
+
+  playStoryCue(chapterIdx) {
+    if (chapterIdx === 0) {
+      this.tone(92, 46, 0.9, 'sawtooth', 0.11, 0);
+      this.noise(0.5, 0.12, 620);
+    } else if (chapterIdx === 1) {
+      this.tone(220, 196, 0.38, 'sine', 0.08, 0);
+      this.tone(440, 440, 0.12, 'triangle', 0.06, 0.25);
+    } else if (chapterIdx === 2) {
+      this.tone(138, 220, 0.65, 'triangle', 0.09, 0);
+      this.noise(0.35, 0.07, 1400);
+    } else {
+      this.tone(523.25, 659.25, 0.24, 'triangle', 0.1, 0);
+      this.tone(783.99, 1046.5, 0.45, 'sine', 0.12, 0.16);
+    }
+  }
 }
 
 export const sound = new SoundEngine();

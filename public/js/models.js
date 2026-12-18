@@ -19,6 +19,10 @@ import {
   createTokyoMirrorScreenController,
   createTokyoBuildingFacadeTextures,
   createTokyoSkyDomeTexture,
+  createRussiaPrisonYardTexture,
+  createRussiaBloodWallTexture,
+  createAntarcticaLabFloorTexture,
+  createAntarcticaMonitorTexture,
 } from './textures.js?v=6';
 
 /**
@@ -2001,7 +2005,103 @@ export function buildHeroModel(characterId = 'plague') {
   return buildTacticalArcHero(characterId);
 }
 
-export function buildEnemyModel(type) {
+export const BOSS_ARCHETYPES = {
+  leviathan: {
+    id: 'leviathan',
+    name: 'KRAKEN-IX BIO-TYRANT',
+    title: 'CORROSIVE APEX',
+    primaryHex: 0x20f5a6,
+    accentHex: 0xc06bff,
+    speed: 6.7,
+    dmg: 36,
+    skillDmg: 48,
+    skillCd: 3.4,
+    skillLabel: 'ACID METEOR STAMPEDE',
+    skillColor: 0x7bff4d,
+  },
+  vexis: {
+    id: 'vexis',
+    name: 'VEXIS-ZERO // CYBER SHOGUN',
+    title: 'NEON BLINK ASSASSIN',
+    primaryHex: 0xff2e93,
+    accentHex: 0xa855f7,
+    speed: 7.7,
+    dmg: 38,
+    skillDmg: 50,
+    skillCd: 3.1,
+    skillLabel: 'PHANTOM BLINK + CROSS-SLASH',
+    skillColor: 0xff2e93,
+  },
+  korvax: {
+    id: 'korvax',
+    name: 'WARDEN KORVAX // GULAG BUTCHER',
+    title: 'BLOOD-CHAIN EXECUTIONER',
+    primaryHex: 0xef4444,
+    accentHex: 0x991b1b,
+    speed: 7.1,
+    dmg: 42,
+    skillDmg: 54,
+    skillLabel: 'BLOOD-CHAIN HOOK & CLEAVER SLAM',
+    skillColor: 0xef4444,
+  },
+  solarus: {
+    id: 'solarus',
+    name: 'SOLARUS REX // IGNIS PHARAOH',
+    title: 'ORBITAL FLARE WARLORD',
+    primaryHex: 0xffbe3d,
+    accentHex: 0xff5b2e,
+    speed: 6.8,
+    dmg: 38,
+    skillDmg: 52,
+    skillLabel: 'SOLAR METEOR RAIN',
+    skillColor: 0xff9f1c,
+  },
+  cryomatriarch: {
+    id: 'cryomatriarch',
+    name: 'VEYRA // CRYO-MATRIARCH',
+    title: 'SUB-ZERO SIREN',
+    primaryHex: 0x38bdf8,
+    accentHex: 0xa5f3fc,
+    speed: 7.3,
+    dmg: 36,
+    skillDmg: 48,
+    skillLabel: 'FROST NOVA PRISON RING',
+    skillColor: 0x38bdf8,
+  },
+  architect: {
+    id: 'architect',
+    name: 'SUBJECT-ZERO ARCHITECT',
+    title: 'NON-EARTH VOID HERALD',
+    primaryHex: 0xf43f5e,
+    accentHex: 0x22d3ee,
+    speed: 7.6,
+    dmg: 40,
+    skillDmg: 54,
+    skillLabel: 'VOID GRAVITY VORTEX + LANCES',
+    skillColor: 0x22d3ee,
+  },
+};
+
+export function pickBossArchetype(sectorId, waveNum = 3) {
+  const sectorSig = {
+    malabar: 'leviathan',
+    tokyo: 'vexis',
+    russia: 'korvax',
+    sahara: 'solarus',
+    arctic: 'cryomatriarch',
+    antarctica: 'architect',
+  };
+  const bossTier = Math.max(0, Math.floor((waveNum - 1) / 5));
+  if (bossTier === 0) {
+    return BOSS_ARCHETYPES[sectorSig[sectorId] || 'leviathan'];
+  }
+  const cycle = ['vexis', 'korvax', 'architect', 'solarus', 'cryomatriarch', 'leviathan'];
+  const startIdx = Math.max(0, cycle.indexOf(sectorSig[sectorId] || 'leviathan'));
+  const pickId = cycle[(startIdx + bossTier) % cycle.length];
+  return BOSS_ARCHETYPES[pickId];
+}
+
+export function buildEnemyModel(type, bossArchetypeId = 'leviathan') {
   const root = new THREE.Group();
   let bodyMat, eyeMat;
   const parts = {};
@@ -2097,38 +2197,96 @@ export function buildEnemyModel(type) {
     parts.radius = 0.85;
     parts.height = 2.1;
   } else {
-    // BOSS: Apex Bio-Leviathan
-    bodyMat = new THREE.MeshStandardMaterial({ color: 0x1c0d24, roughness: 0.3, metalness: 0.78 });
-    eyeMat = new THREE.MeshStandardMaterial({ color: 0xff2e63, emissive: 0xff2e63, emissiveIntensity: 3.0 });
-    const hull = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 1), bodyMat);
-    hull.position.y = 2.0;
-    hull.scale.set(1.15, 1.32, 1.15);
-    hull.castShadow = true;
-    root.add(hull);
-    parts.body = hull;
+    // UNIQUE SECTOR & LEVEL ANTAGONIST BOSS MODELS
+    const bCfg = BOSS_ARCHETYPES[bossArchetypeId] || BOSS_ARCHETYPES.leviathan;
+    const isKorvax = bCfg.id === 'korvax';
+    const isVexis = bCfg.id === 'vexis';
+    const isArchitect = bCfg.id === 'architect';
+    const isSolarus = bCfg.id === 'solarus';
+    const isCryo = bCfg.id === 'cryomatriarch';
 
-    const heart = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 1), eyeMat);
-    heart.position.set(0, 2.05, 1.25);
+    bodyMat = new THREE.MeshStandardMaterial({
+      color: isKorvax ? 0x241013 : isVexis ? 0x0e061a : isArchitect ? 0x081322 : isSolarus ? 0x2a1808 : isCryo ? 0x0a1c2e : 0x1c0d24,
+      roughness: 0.28,
+      metalness: 0.78,
+    });
+    eyeMat = new THREE.MeshStandardMaterial({
+      color: bCfg.primaryHex,
+      emissive: bCfg.primaryHex,
+      emissiveIntensity: 3.1,
+    });
+    const secMat = new THREE.MeshStandardMaterial({
+      color: bCfg.accentHex,
+      emissive: bCfg.accentHex,
+      emissiveIntensity: 2.3,
+    });
+
+    const torso = new THREE.Mesh(
+      isArchitect ? new THREE.OctahedronGeometry(1.35, 1) : isVexis ? new THREE.CylinderGeometry(0.92, 0.72, 2.3, 8) : new THREE.DodecahedronGeometry(1.48, 1),
+      bodyMat
+    );
+    torso.position.y = isArchitect ? 2.35 : 1.95;
+    torso.scale.set(isKorvax ? 1.28 : 1.1, isArchitect ? 1.45 : 1.25, isKorvax ? 1.18 : 1.0);
+    torso.castShadow = true;
+    root.add(torso);
+    parts.body = torso;
+
+    const heart = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 1), eyeMat);
+    heart.position.set(0, 2.05, 1.12);
     root.add(heart);
 
-    const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(2.15, 0.09, 10, 36),
-      new THREE.MeshStandardMaterial({ color: 0xc06bff, emissive: 0xc06bff, emissiveIntensity: 2.4 })
-    );
-    halo.position.y = 2.1;
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.095, 10, 36), secMat);
+    halo.position.y = 2.25;
     halo.rotation.x = Math.PI * 0.42;
     root.add(halo);
     parts.halo = halo;
 
-    for (let i = 0; i < 4; i++) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.26, 1.35, 6), eyeMat);
-      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      horn.position.set(Math.cos(a) * 1.35, 3.1, Math.sin(a) * 1.35);
-      horn.rotation.z = -Math.cos(a) * 0.4;
-      horn.rotation.x = Math.sin(a) * 0.4;
-      root.add(horn);
+    if (isVexis) {
+      // Cyber Oni Shogun dual neon blades & Samurai crest horns
+      for (const s of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.35, 4), s > 0 ? eyeMat : secMat);
+        horn.position.set(s * 0.75, 3.45, 0.2);
+        horn.rotation.z = -s * 0.45;
+        const katana = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.4, 0.22), s > 0 ? eyeMat : secMat);
+        katana.position.set(s * 1.45, 1.85, 0.75);
+        katana.rotation.x = 0.75;
+        katana.rotation.z = -s * 0.25;
+        root.add(horn, katana);
+      }
+    } else if (isKorvax) {
+      // Blood-Chain Butcher shoulder cages, rib plates & giant spiked Cleaver
+      const cleaver = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.5, 0.88), eyeMat);
+      cleaver.position.set(1.55, 2.1, 0.8);
+      cleaver.rotation.x = 0.55;
+      root.add(cleaver);
+      for (let i = 0; i < 6; i++) {
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.0, 5), i % 2 === 0 ? eyeMat : secMat);
+        const a = (i / 6) * Math.PI * 2;
+        spike.position.set(Math.cos(a) * 1.45, 3.15, Math.sin(a) * 1.45);
+        spike.rotation.z = -Math.cos(a) * 0.5;
+        spike.rotation.x = Math.sin(a) * 0.5;
+        root.add(spike);
+      }
+    } else if (isArchitect) {
+      // Non-Earth Void Herald orbiting crystal prisms & dual vertical wings
+      for (let i = 0; i < 3; i++) {
+        const prism = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), i % 2 === 0 ? eyeMat : secMat);
+        const a = (i / 3) * Math.PI * 2;
+        prism.position.set(Math.cos(a) * 1.85, 2.55, Math.sin(a) * 1.85);
+        prism.scale.set(0.7, 1.9, 0.7);
+        halo.add(prism);
+      }
+    } else {
+      for (let i = 0; i < 4; i++) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.26, 1.38, 6), i % 2 === 0 ? eyeMat : secMat);
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        horn.position.set(Math.cos(a) * 1.35, 3.15, Math.sin(a) * 1.35);
+        horn.rotation.z = -Math.cos(a) * 0.42;
+        horn.rotation.x = Math.sin(a) * 0.42;
+        root.add(horn);
+      }
     }
-    parts.radius = 2.15;
+    parts.radius = 2.05;
     parts.height = 4.0;
   }
 
@@ -3725,6 +3883,371 @@ function buildTokyoCyberGridArena(envGroup, arenaRadius, obstacles, animatedProp
   };
 }
 
+function buildHumanBonePile(boneMat, darkMat, bloodMat, scale = 1.0) {
+  const g = new THREE.Group();
+  // Cracked Human Skull (cranium + jaw + sunken dark sockets)
+  const skull = new THREE.Group();
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.19 * scale, 10, 8), boneMat);
+  cranium.scale.set(0.92, 1.05, 1.08);
+  cranium.position.y = 0.16 * scale;
+  const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.19 * scale, 0.1 * scale, 0.18 * scale), boneMat);
+  jaw.position.set(0, 0.06 * scale, 0.09 * scale);
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045 * scale, 6, 6), darkMat);
+    eye.position.set(s * 0.065 * scale, 0.16 * scale, 0.17 * scale);
+    skull.add(eye);
+  }
+  skull.add(cranium, jaw);
+  skull.position.set(0.14 * scale, 0, 0.08 * scale);
+  skull.rotation.set(-0.18, 0.45, 0.22);
+  g.add(skull);
+
+  // Ribcage fragments & femur/tibia long bones with joint condyles
+  const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.038 * scale, 0.045 * scale, 0.56 * scale, 7), boneMat);
+  spine.rotation.z = Math.PI * 0.48;
+  spine.rotation.y = 0.35;
+  spine.position.set(-0.16 * scale, 0.05 * scale, -0.08 * scale);
+  g.add(spine);
+
+  for (let r = 0; r < 4; r++) {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.17 * scale, 0.018 * scale, 5, 10, Math.PI * 1.15), boneMat);
+    rib.position.set(-0.15 * scale + r * 0.09 * scale, 0.08 * scale, -0.08 * scale);
+    rib.rotation.y = Math.PI * 0.5;
+    rib.rotation.x = 0.45;
+    g.add(rib);
+  }
+
+  for (let b = 0; b < 4; b++) {
+    const femur = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028 * scale, 0.026 * scale, 0.52 * scale, 6), boneMat);
+    shaft.rotation.z = Math.PI / 2;
+    const endA = new THREE.Mesh(new THREE.SphereGeometry(0.048 * scale, 6, 6), boneMat);
+    endA.position.x = -0.25 * scale;
+    const endB = endA.clone();
+    endB.position.x = 0.25 * scale;
+    femur.add(shaft, endA, endB);
+    const a = b * 1.35 + 0.4;
+    femur.position.set(Math.cos(a) * 0.38 * scale, 0.04 * scale, Math.sin(a) * 0.34 * scale);
+    femur.rotation.y = a * 1.4;
+    g.add(femur);
+  }
+
+  const bloodSpot = new THREE.Mesh(
+    new THREE.CircleGeometry(0.72 * scale, 12),
+    bloodMat
+  );
+  bloodSpot.rotation.x = -Math.PI / 2;
+  bloodSpot.position.y = 0.018;
+  g.add(bloodSpot);
+  return g;
+}
+
+function buildRussiaPrisonArena(envGroup, arenaRadius, obstacles, animatedProps, theme) {
+  const yardTex = createRussiaPrisonYardTexture();
+  const floor = new THREE.Mesh(
+    new THREE.CylinderGeometry(arenaRadius, arenaRadius + 2, 1.2, 48),
+    new THREE.MeshStandardMaterial({ map: yardTex, roughness: 0.78, metalness: 0.22 })
+  );
+  floor.position.y = -0.6;
+  floor.receiveShadow = true;
+  envGroup.add(floor);
+
+  const outerGround = new THREE.Mesh(
+    new THREE.RingGeometry(arenaRadius + 1.5, 92, 48),
+    new THREE.MeshStandardMaterial({ color: 0x0e0a0b, roughness: 0.95 })
+  );
+  outerGround.rotation.x = -Math.PI / 2;
+  outerGround.position.y = -1.2;
+  envGroup.add(outerGround);
+
+  const padTex = createLandingPadTexture('#e11d48');
+  const landingPad = new THREE.Mesh(
+    new THREE.CircleGeometry(6.0, 40),
+    new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.8, depthWrite: false })
+  );
+  landingPad.rotation.x = -Math.PI / 2;
+  landingPad.position.set(0, 0.025, 0);
+  envGroup.add(landingPad);
+
+  const bloodWallMat = new THREE.MeshStandardMaterial({
+    map: createRussiaBloodWallTexture(),
+    roughness: 0.86,
+    metalness: 0.12,
+  });
+  const ironBarMat = new THREE.MeshStandardMaterial({ color: 0x261f21, metalness: 0.82, roughness: 0.42 });
+  const rustCrateMat = new THREE.MeshStandardMaterial({ color: 0x3b2626, metalness: 0.6, roughness: 0.58 });
+  const searchBeamMat = new THREE.MeshStandardMaterial({
+    color: 0xff4d6d,
+    emissive: 0xe11d48,
+    emissiveIntensity: 2.6,
+  });
+  const boneMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.76, metalness: 0.06 });
+  const boneDarkMat = new THREE.MeshBasicMaterial({ color: 0x160c0e });
+  const bloodPoolMat = new THREE.MeshBasicMaterial({
+    color: 0x7f0d19,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+
+  // High Blood-Stained Concrete Perimeter Prison Walls + Barbed Wire + Watchtowers
+  const wallSegs = 16;
+  for (let i = 0; i < wallSegs; i++) {
+    const a = (i / wallSegs) * Math.PI * 2;
+    const nextA = ((i + 0.5) / wallSegs) * Math.PI * 2;
+    const wx = Math.cos(nextA) * (arenaRadius + 0.2);
+    const wz = Math.sin(nextA) * (arenaRadius + 0.2);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(13.6, 8.2, 1.3), bloodWallMat);
+    wall.position.set(wx, 4.1, wz);
+    wall.rotation.y = -nextA + Math.PI / 2;
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    envGroup.add(wall);
+
+    // Coiled razor/barbed wire rail atop wall
+    const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 13.4, 8), ironBarMat);
+    wire.rotation.z = Math.PI / 2;
+    wire.position.set(wx, 8.45, wz);
+    wire.rotation.y = -nextA + Math.PI / 2;
+    envGroup.add(wire);
+
+    // Prison Watchtowers at 4 corners
+    if (i % 4 === 0) {
+      const tx = Math.cos(a) * (arenaRadius + 1.8);
+      const tz = Math.sin(a) * (arenaRadius + 1.8);
+      const tower = new THREE.Group();
+      tower.position.set(tx, 0, tz);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(3.2, 14.5, 3.2), bloodWallMat);
+      leg.position.y = 7.25;
+      const booth = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.0, 4.4), ironBarMat);
+      booth.position.y = 15.2;
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.65, 10, 8), searchBeamMat);
+      beacon.position.y = 17.2;
+      tower.add(leg, booth, beacon);
+      envGroup.add(tower);
+      animatedProps.push({ mesh: beacon, speed: 2.2 });
+    }
+  }
+
+  // Open-Air Iron Prison Cages & Bloodied Cell Bars inside the courtyard + Human Bone Piles!
+  const cagePositions = [
+    { x: -16, z: -13, rot: 0.4 },
+    { x: 16, z: -14, rot: -0.5 },
+    { x: -15, z: 15, rot: -0.35 },
+    { x: 16, z: 14, rot: 0.55 },
+  ];
+  for (const cp of cagePositions) {
+    const cage = new THREE.Group();
+    cage.position.set(cp.x, 0, cp.z);
+    cage.rotation.y = cp.rot;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.28, 4.6), rustCrateMat);
+    base.position.y = 0.14;
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.24, 4.6), ironBarMat);
+    roof.position.y = 3.25;
+    cage.add(base, roof);
+    for (let bx = -2.0; bx <= 2.0; bx += 0.65) {
+      for (const bz of [-2.1, 2.1]) {
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.1, 6), ironBarMat);
+        bar.position.set(bx, 1.65, bz);
+        cage.add(bar);
+      }
+    }
+    // Bones & blood inside each prison cage
+    const innerBones = buildHumanBonePile(boneMat, boneDarkMat, bloodPoolMat, 1.15);
+    innerBones.position.set(0, 0.28, 0);
+    cage.add(innerBones);
+    envGroup.add(cage);
+    obstacles.push({ x: cp.x, z: cp.z, r: 2.9, blockShots: false, height: 3.3 });
+  }
+
+  // Tactical blood-splattered walls/bunkers + scattered bone piles across the yard
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2 + 0.22;
+    const rDist = i % 2 === 0 ? 11.2 : 24.5;
+    const bx = Math.cos(ang) * rDist;
+    const bz = Math.sin(ang) * rDist;
+
+    if (i % 2 === 0) {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.1, 0.9), bloodWallMat);
+      slab.position.set(bx, 1.05, bz);
+      slab.rotation.y = -ang + Math.PI / 2;
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      envGroup.add(slab);
+      obstacles.push({ x: bx, z: bz, r: 1.65, blockShots: true, height: 2.1 });
+    }
+    const pile = buildHumanBonePile(boneMat, boneDarkMat, bloodPoolMat, 0.95 + (i % 3) * 0.22);
+    pile.position.set(bx * 0.9, 0.01, bz * 0.9);
+    pile.rotation.y = i * 1.1;
+    envGroup.add(pile);
+  }
+
+  const horizonEarth = new THREE.Mesh(
+    new THREE.SphereGeometry(22, 40, 30),
+    new THREE.MeshStandardMaterial({
+      map: createHorizonEarthTexture('#e11d48'),
+      emissive: new THREE.Color(0x991b1b),
+      emissiveIntensity: 0.7,
+      fog: false,
+    })
+  );
+  horizonEarth.position.set(16, 17, -94);
+  const orbitalRing = new THREE.Mesh(
+    new THREE.TorusGeometry(28.5, 0.4, 10, 72),
+    new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.6, fog: false })
+  );
+  orbitalRing.rotation.x = Math.PI * 0.38;
+  horizonEarth.add(orbitalRing);
+  envGroup.add(horizonEarth);
+
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(185, 32, 20),
+    new THREE.MeshBasicMaterial({
+      map: createSkyDomeTexture('#120508', '#2a0b12', '#4a121c'),
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    })
+  );
+  envGroup.add(skyDome);
+
+  return { envGroup, arenaRadius, obstacles, animatedProps, horizonEarth, orbitalRing };
+}
+
+function buildAntarcticaLabArena(envGroup, arenaRadius, obstacles, animatedProps, theme) {
+  const labFloor = createAntarcticaLabFloorTexture();
+  const floor = new THREE.Mesh(
+    new THREE.CylinderGeometry(arenaRadius, arenaRadius + 2, 1.2, 48),
+    new THREE.MeshStandardMaterial({
+      map: labFloor.map,
+      emissiveMap: labFloor.emissiveMap,
+      emissive: new THREE.Color(0x22d3ee),
+      emissiveIntensity: 0.75,
+      roughness: 0.28,
+      metalness: 0.65,
+    })
+  );
+  floor.position.y = -0.6;
+  floor.receiveShadow = true;
+  envGroup.add(floor);
+
+  const iceShelf = new THREE.Mesh(
+    new THREE.RingGeometry(arenaRadius + 1.5, 92, 48),
+    new THREE.MeshStandardMaterial({ color: 0x091929, roughness: 0.45, metalness: 0.2 })
+  );
+  iceShelf.rotation.x = -Math.PI / 2;
+  iceShelf.position.y = -1.3;
+  envGroup.add(iceShelf);
+
+  const padTex = createLandingPadTexture('#22d3ee');
+  const landingPad = new THREE.Mesh(
+    new THREE.CircleGeometry(6.2, 48),
+    new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.88, depthWrite: false })
+  );
+  landingPad.rotation.x = -Math.PI / 2;
+  landingPad.position.set(0, 0.025, 0);
+  envGroup.add(landingPad);
+
+  const iceMat = new THREE.MeshStandardMaterial({
+    color: 0xa5f3fc,
+    emissive: 0x0e7490,
+    emissiveIntensity: 0.85,
+    roughness: 0.16,
+    metalness: 0.22,
+  });
+  const podGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x0891b2,
+    emissiveIntensity: 1.4,
+    transparent: true,
+    opacity: 0.48,
+    roughness: 0.1,
+  });
+  const labSteelMat = new THREE.MeshStandardMaterial({ color: 0x162436, metalness: 0.82, roughness: 0.3 });
+  const alarmMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 3.0 });
+
+  // Outer Glacial Ice Cliffs & Research Bulkhead Towers
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const d = arenaRadius + 2.5 + (i % 2) * 3.0;
+    const cliffH = 12 + (i % 4) * 5;
+    const cliff = new THREE.Mesh(new THREE.ConeGeometry(4.6, cliffH, 5), i % 3 === 0 ? labSteelMat : iceMat);
+    cliff.position.set(Math.cos(a) * d, cliffH * 0.4, Math.sin(a) * d);
+    cliff.rotation.y = a;
+    envGroup.add(cliff);
+
+    if (i % 4 === 0) {
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.65, 10, 8), alarmMat);
+      beacon.position.set(Math.cos(a) * (arenaRadius - 0.6), 4.2, Math.sin(a) * (arenaRadius - 0.6));
+      envGroup.add(beacon);
+      animatedProps.push({ mesh: beacon, speed: 3.2 });
+    }
+  }
+
+  // Sister & Son Tracking Lab Monitor Billboard inside Lab-13
+  const monTex = createAntarcticaMonitorTexture();
+  const monitor = new THREE.Mesh(
+    new THREE.BoxGeometry(7.2, 3.6, 0.35),
+    [labSteelMat, labSteelMat, labSteelMat, labSteelMat, new THREE.MeshBasicMaterial({ map: monTex }), labSteelMat]
+  );
+  monitor.position.set(0, 3.2, -24.5);
+  envGroup.add(monitor);
+  const monPole = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.45, 3.2, 8), labSteelMat);
+  monPole.position.set(0, 1.5, -24.5);
+  envGroup.add(monPole);
+  obstacles.push({ x: 0, z: -24.5, r: 1.4, blockShots: true, height: 4.8 });
+
+  // Broken Cryo Bio-Stasis Pods (cover around the lab courtyard)
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.95;
+    const rad = i % 2 === 0 ? 12.0 : 20.5;
+    const px = Math.cos(a) * rad;
+    const pz = Math.sin(a) * rad;
+    const pod = new THREE.Group();
+    pod.position.set(px, 0, pz);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 0.65, 12), labSteelMat);
+    base.position.y = 0.32;
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.88, 2.7, 14), podGlassMat);
+    tube.position.y = 1.85;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.05, 0.5, 12), i % 2 === 0 ? alarmMat : labSteelMat);
+    cap.position.y = 3.35;
+    pod.add(base, tube, cap);
+    envGroup.add(pod);
+    obstacles.push({ x: px, z: pz, r: 1.4, blockShots: true, height: 3.6 });
+  }
+
+  const horizonEarth = new THREE.Mesh(
+    new THREE.SphereGeometry(22, 42, 32),
+    new THREE.MeshStandardMaterial({
+      map: createHorizonEarthTexture('#22d3ee'),
+      emissive: new THREE.Color(0x0e7490),
+      emissiveIntensity: 0.72,
+      fog: false,
+    })
+  );
+  horizonEarth.position.set(-14, 16, -92);
+  const orbitalRing = new THREE.Mesh(
+    new THREE.TorusGeometry(28.5, 0.42, 10, 80),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.65, fog: false })
+  );
+  orbitalRing.rotation.x = Math.PI * 0.38;
+  horizonEarth.add(orbitalRing);
+  envGroup.add(horizonEarth);
+
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(185, 32, 20),
+    new THREE.MeshBasicMaterial({
+      map: createSkyDomeTexture('#030d19', '#09243b', '#124a6e'),
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    })
+  );
+  envGroup.add(skyDome);
+
+  return { envGroup, arenaRadius, obstacles, animatedProps, horizonEarth, orbitalRing };
+}
+
 export function buildArenaEnvironment(scene, sector) {
   const { theme } = sector;
   const envGroup = new THREE.Group();
@@ -3742,6 +4265,18 @@ export function buildArenaEnvironment(scene, sector) {
     const tokyoEnv = buildTokyoCyberGridArena(envGroup, arenaRadius, obstacles, animatedProps, theme);
     scene.add(envGroup);
     return tokyoEnv;
+  }
+
+  if (sector.id === 'russia') {
+    const russiaEnv = buildRussiaPrisonArena(envGroup, arenaRadius, obstacles, animatedProps, theme);
+    scene.add(envGroup);
+    return russiaEnv;
+  }
+
+  if (sector.id === 'antarctica') {
+    const antEnv = buildAntarcticaLabArena(envGroup, arenaRadius, obstacles, animatedProps, theme);
+    scene.add(envGroup);
+    return antEnv;
   }
 
   // Textured hexagonal bio-metal arena disc

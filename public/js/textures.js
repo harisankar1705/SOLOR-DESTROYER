@@ -1530,3 +1530,214 @@ export function createTokyoSkyDomeTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Generates grim weathered concrete prison yard flagstones with dried crimson blood stains & rust drains.
+ */
+export function createRussiaPrisonYardTexture() {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+
+  ctx.fillStyle = '#201c1d';
+  ctx.fillRect(0, 0, size, size);
+
+  // Grimy stone prison yard slab grid & cracks
+  for (let gx = 0; gx < size; gx += 64) {
+    for (let gy = 0; gy < size; gy += 64) {
+      const tone = 28 + ((gx * 7 + gy * 13) % 12);
+      ctx.fillStyle = `rgb(${tone + 4}, ${tone}, ${tone})`;
+      ctx.fillRect(gx + 1, gy + 1, 62, 62);
+    }
+  }
+
+  // Paint splatter noise + dark crimson blood pools & drag marks
+  for (let i = 0; i < 42; i++) {
+    const bx = (i * 119 + 41) % size;
+    const by = (i * 173 + 27) % size;
+    const r = 10 + (i % 5) * 9;
+    const g = ctx.createRadialGradient(bx, by, 2, bx, by, r);
+    g.addColorStop(0, 'rgba(138, 12, 24, 0.85)');
+    g.addColorStop(0.55, 'rgba(85, 6, 14, 0.55)');
+    g.addColorStop(1, 'rgba(40, 4, 8, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (i % 3 === 0) {
+      ctx.strokeStyle = 'rgba(155, 16, 30, 0.52)';
+      ctx.lineWidth = 3 + (i % 4);
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + 26 - (i % 19), by + 18);
+      ctx.stroke();
+    }
+  }
+
+  // Faded prison yard perimeter warning line
+  ctx.strokeStyle = 'rgba(220, 38, 38, 0.4)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(18, 18, size - 36, size - 36);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Generates weathered prison concrete wall texture coated with dark crimson blood smears, handprints, and claw drags.
+ */
+export function createRussiaBloodWallTexture() {
+  const w = 512;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+
+  // Damp scarred concrete
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, '#363335');
+  bg.addColorStop(0.65, '#2b2729');
+  bg.addColorStop(1, '#1a1416');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Concrete seams and rust drip lines
+  ctx.strokeStyle = 'rgba(15, 12, 14, 0.55)';
+  ctx.lineWidth = 2;
+  for (let x = 0; x < w; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+
+  // Large smeared bloodstains, splatters, and vertical blood drips down wall
+  for (let i = 0; i < 24; i++) {
+    const sx = 24 + ((i * 89) % (w - 48));
+    const sy = 50 + ((i * 53) % (h - 90));
+    const sr = 14 + (i % 4) * 11;
+    const g = ctx.createRadialGradient(sx, sy, 2, sx, sy, sr);
+    g.addColorStop(0, 'rgba(165, 12, 26, 0.92)');
+    g.addColorStop(0.6, 'rgba(105, 8, 18, 0.72)');
+    g.addColorStop(1, 'rgba(60, 4, 10, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Vertical blood drips & claw smear streaks
+    for (let d = 0; d < 4; d++) {
+      const dx = sx + (d - 1.5) * 6;
+      const len = 24 + ((i * 19 + d * 23) % 85);
+      ctx.strokeStyle = 'rgba(130, 10, 22, 0.85)';
+      ctx.lineWidth = 2 + (d % 2);
+      ctx.beginPath();
+      ctx.moveTo(dx, sy);
+      ctx.lineTo(dx + (d % 2 === 0 ? 1 : -1), Math.min(h, sy + len));
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Generates frozen steel floor textures for the hidden Antarctica Bio-Lab 13.
+ */
+export function createAntarcticaLabFloorTexture() {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+
+  ctx.fillStyle = '#0c1a2a';
+  ctx.fillRect(0, 0, size, size);
+
+  // Cryo steel deck panel seams
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.25)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= size; i += 64) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
+  }
+
+  // Frost patches & subtle alarm streaks
+  for (let i = 0; i < 36; i++) {
+    const fx = (i * 137) % size;
+    const fy = (i * 97) % size;
+    const r = 20 + (i % 5) * 14;
+    const g = ctx.createRadialGradient(fx, fy, 2, fx, fy, r);
+    g.addColorStop(0, i % 6 === 0 ? 'rgba(244, 63, 94, 0.22)' : 'rgba(186, 230, 253, 0.24)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(fx, fy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const emi = document.createElement('canvas');
+  emi.width = size;
+  emi.height = size;
+  const ectx = emi.getContext('2d');
+  ectx.fillStyle = '#000';
+  ectx.fillRect(0, 0, size, size);
+  ectx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
+  ectx.lineWidth = 2;
+  ectx.strokeRect(24, 24, size - 48, size - 48);
+
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(4, 4);
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const emissiveMap = new THREE.CanvasTexture(emi);
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.repeat.set(4, 4);
+
+  return { map, emissiveMap };
+}
+
+export function createAntarcticaMonitorTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+
+  ctx.fillStyle = '#061220';
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = '#22d3ee';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, 496, 240);
+
+  ctx.fillStyle = '#f43f5e';
+  ctx.font = 'bold 26px monospace';
+  ctx.fillText('ANTARCTICA // BIO-LAB 13', 28, 52);
+
+  ctx.fillStyle = '#22d3ee';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText('SOS SIGNAL MATCH: SISTER & SON', 28, 102);
+  ctx.fillStyle = '#fde047';
+  ctx.font = '18px monospace';
+  ctx.fillText('STASIS WING BREACHED - 13 YRS AGO', 28, 146);
+  ctx.fillStyle = '#34f5c5';
+  ctx.fillText('STATUS: ELIMINATE SUBJECT-ZERO ARCHITECT', 28, 198);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

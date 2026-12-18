@@ -23,6 +23,7 @@ function defaultProfileStats(faction = 'venom') {
     faction,
     characterId: 'plague',
     level: 1,
+    campaignLevel: 0,
     xp: 0,
     credits: 350,
     freeSpins: 3,
@@ -33,7 +34,7 @@ function defaultProfileStats(faction = 'venom') {
     headshots: 0,
     comboBest: 0,
     preferredSector: 'malabar',
-    unlockedSectors: ['malabar', 'tokyo', 'sahara', 'arctic'],
+    unlockedSectors: ['malabar', 'tokyo', 'sahara', 'arctic', 'russia'],
     weaponLevels: {
       venom: 1,
       blight: 1,
@@ -120,6 +121,7 @@ db.exec(`
     faction TEXT NOT NULL DEFAULT 'venom',
     character_id TEXT NOT NULL DEFAULT 'plague',
     level INTEGER NOT NULL DEFAULT 1,
+    campaign_level INTEGER NOT NULL DEFAULT 0,
     xp INTEGER NOT NULL DEFAULT 0,
     credits INTEGER NOT NULL DEFAULT 350,
     free_spins INTEGER NOT NULL DEFAULT 3,
@@ -130,7 +132,7 @@ db.exec(`
     headshots INTEGER NOT NULL DEFAULT 0,
     combo_best INTEGER NOT NULL DEFAULT 0,
     preferred_sector TEXT NOT NULL DEFAULT 'malabar',
-    unlocked_sectors_json TEXT NOT NULL DEFAULT '["malabar","tokyo","sahara","arctic"]',
+    unlocked_sectors_json TEXT NOT NULL DEFAULT '["malabar","tokyo","sahara","arctic","russia"]',
     created_at TEXT NOT NULL,
     last_login_at TEXT NOT NULL
   );
@@ -178,6 +180,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_users_best_score ON users(best_score DESC);
   CREATE INDEX IF NOT EXISTS idx_matches_user ON match_history(user_id, played_at DESC);
 `);
+
+try {
+  db.exec('ALTER TABLE users ADD COLUMN campaign_level INTEGER NOT NULL DEFAULT 0;');
+} catch {
+  // Column already exists
+}
 
 function normalizeStats(incoming, prev = null) {
   const base = prev || defaultProfileStats();
@@ -231,12 +239,18 @@ function normalizeStats(incoming, prev = null) {
     keybinds.dash = 'ShiftLeft';
   }
 
+  const nextCampaign = Math.max(base.campaignLevel || 0, clampInt(inObj.campaignLevel, 0, 100, 0));
+  const allowedSectors = ['malabar', 'tokyo', 'sahara', 'arctic', 'russia'];
+  if (nextCampaign >= 100) allowedSectors.push('antarctica');
+  const rawPref = typeof inObj.preferredSector === 'string' ? inObj.preferredSector.slice(0, 24) : base.preferredSector;
+
   return {
     faction: ['venom', 'plague', 'solar'].includes(inObj.faction) ? inObj.faction : base.faction,
     characterId: VALID_CHARACTERS.includes(inObj.characterId)
       ? inObj.characterId
       : (VALID_CHARACTERS.includes(base.characterId) ? base.characterId : 'plague'),
     level: clampInt(inObj.level, 1, 999, base.level),
+    campaignLevel: nextCampaign,
     xp: clampInt(inObj.xp, 0, 10_000_000, base.xp),
     credits: clampInt(inObj.credits, 0, 10_000_000, base.credits),
     freeSpins: clampInt(inObj.freeSpins, 0, 999, base.freeSpins !== undefined ? base.freeSpins : 3),
@@ -246,8 +260,8 @@ function normalizeStats(incoming, prev = null) {
     poisonKills: Math.max(base.poisonKills || 0, clampInt(inObj.poisonKills, 0, 99_999_999, 0)),
     headshots: Math.max(base.headshots || 0, clampInt(inObj.headshots, 0, 99_999_999, 0)),
     comboBest: Math.max(base.comboBest || 0, clampInt(inObj.comboBest, 0, 99999, 0)),
-    preferredSector: typeof inObj.preferredSector === 'string' ? inObj.preferredSector.slice(0, 24) : base.preferredSector,
-    unlockedSectors: Array.isArray(inObj.unlockedSectors) ? inObj.unlockedSectors.slice(0, 8) : base.unlockedSectors,
+    preferredSector: allowedSectors.includes(rawPref) ? rawPref : 'malabar',
+    unlockedSectors: allowedSectors,
     weaponLevels,
     gunParts,
     hudSettings,
@@ -299,6 +313,7 @@ function hydrateUserRow(row) {
     faction: row.faction,
     characterId: row.character_id,
     level: row.level,
+    campaignLevel: row.campaign_level ?? 0,
     xp: row.xp,
     credits: row.credits,
     freeSpins: row.free_spins,
@@ -337,10 +352,10 @@ function insertFullUser(u) {
   db.prepare(`
     INSERT INTO users (
       id, username, display_name, email, salt, password_hash, avatar,
-      faction, character_id, level, xp, credits, free_spins, best_score, highest_wave,
+      faction, character_id, level, campaign_level, xp, credits, free_spins, best_score, highest_wave,
       total_kills, poison_kills, headshots, combo_best,
       preferred_sector, unlocked_sectors_json, created_at, last_login_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     u.id,
     u.username,
@@ -352,6 +367,7 @@ function insertFullUser(u) {
     st.faction,
     st.characterId,
     st.level,
+    st.campaignLevel || 0,
     st.xp,
     st.credits,
     st.freeSpins,
@@ -529,7 +545,7 @@ function saveUserStatsDirect(id, merged) {
   try {
     db.prepare(`
       UPDATE users SET
-        faction = ?, character_id = ?, level = ?, xp = ?, credits = ?, free_spins = ?,
+        faction = ?, character_id = ?, level = ?, campaign_level = ?, xp = ?, credits = ?, free_spins = ?,
         best_score = ?, highest_wave = ?, total_kills = ?, poison_kills = ?,
         headshots = ?, combo_best = ?, preferred_sector = ?, unlocked_sectors_json = ?
       WHERE id = ?
@@ -537,6 +553,7 @@ function saveUserStatsDirect(id, merged) {
       merged.faction,
       merged.characterId,
       merged.level,
+      merged.campaignLevel || 0,
       merged.xp,
       merged.credits,
       merged.freeSpins,
